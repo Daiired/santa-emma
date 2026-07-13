@@ -1,0 +1,205 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model Rol {
+  idRol       Int       @id @default(autoincrement())
+  nombreRol   String    @db.VarChar(30)
+  descripcion String    @db.VarChar(150)
+  usuarios    Usuario[]
+}
+
+model Usuario {
+  idUsuario  Int      @id @default(autoincrement())
+  idRol      Int
+  nombre     String   @db.VarChar(20)
+  correo     String   @unique @db.VarChar(40)
+  contrasena String   @map("contraseña") @db.VarChar(255)
+  estado     String   @db.VarChar(20)
+  rol        Rol      @relation(fields: [idRol], references: [idRol])
+  pedidos    Pedido[]
+
+  @@index([idRol])
+}
+
+model Cliente {
+  idCliente     Int      @id @default(autoincrement())
+  nombreCliente String   @db.VarChar(40)
+  telefono      String   @db.VarChar(10)
+  observacion   String   @db.VarChar(250)
+  pedidos       Pedido[]
+}
+
+model Categoria {
+  idCategoria     Int        @id @default(autoincrement())
+  nombreCategoria String     @unique @db.VarChar(40)
+  descripcion     String     @db.VarChar(250)
+  estado          String     @db.VarChar(20)
+  productos       Producto[]
+}
+
+model Producto {
+  idProducto             Int                @id @default(autoincrement())
+  idCategoria            Int
+  nombreProducto         String             @db.VarChar(50)
+  descripcion            String             @db.VarChar(250)
+  permitePersonalizacion Boolean
+  estado                 String             @db.VarChar(20)
+  categoria              Categoria          @relation(fields: [idCategoria], references: [idCategoria])
+  variantes              VarianteProducto[]
+
+  @@index([idCategoria])
+}
+
+model VarianteProducto {
+  idVariante          Int                 @id @default(autoincrement())
+  idProducto          Int
+  nombreVariante      String              @db.VarChar(50)
+  precio              Decimal             @db.Decimal(8, 2)
+  stockActual         Int
+  stockMinimo         Int
+  estado              String              @db.VarChar(20)
+  producto            Producto            @relation(fields: [idProducto], references: [idProducto])
+  detallesPedido      DetallePedido[]
+  movimientosStock    MovimientoStock[]
+  alertas             Alerta[]
+  reportesDetalle     ReporteDetalle[]
+  prediccionesDemanda PrediccionDemanda[]
+
+  @@index([idProducto])
+}
+
+model Pedido {
+  idPedido           Int               @id @default(autoincrement())
+  idCliente          Int
+  idUsuario          Int
+  fechaPedido        DateTime
+  fechaEntrega       DateTime
+  tipoPedido         String            @db.VarChar(30)
+  estadoPedido       String            @db.VarChar(30)
+  subtotal           Decimal           @db.Decimal(8, 2)
+  montoPagado        Decimal           @db.Decimal(8, 2)
+  observacionGeneral String            @db.VarChar(250)
+  cliente            Cliente           @relation(fields: [idCliente], references: [idCliente])
+  usuario            Usuario           @relation(fields: [idUsuario], references: [idUsuario])
+  detallesPedido     DetallePedido[]
+  pagos              Pago[]
+  direccionEntrega   DireccionEntrega?
+  movimientosStock   MovimientoStock[]
+  alertas            Alerta[]
+
+  @@index([idCliente])
+  @@index([idUsuario])
+}
+
+model DetallePedido {
+  idDetallePedido          Int              @id @default(autoincrement())
+  idPedido                 Int
+  idVariante               Int
+  cantidad                 Int
+  precioUnitario           Decimal          @db.Decimal(8, 2)
+  cargoExtra               Decimal          @db.Decimal(8, 2)
+  subtotal                 Decimal          @db.Decimal(8, 2)
+  observacionPersonalizada String           @db.VarChar(250)
+  pedido                   Pedido           @relation(fields: [idPedido], references: [idPedido])
+  varianteProducto         VarianteProducto @relation(fields: [idVariante], references: [idVariante])
+
+  @@index([idPedido])
+  @@index([idVariante])
+}
+
+model Pago {
+  idPago      Int      @id @default(autoincrement())
+  idPedido    Int
+  fechaPago   DateTime
+  monto       Decimal  @db.Decimal(8, 2)
+  metodoPago  String   @db.VarChar(30)
+  observacion String   @db.VarChar(250)
+  pedido      Pedido   @relation(fields: [idPedido], references: [idPedido])
+
+  @@index([idPedido])
+}
+
+model DireccionEntrega {
+  idDireccion Int    @id @default(autoincrement())
+  idPedido    Int    @unique
+  direccion   String @db.VarChar(100)
+  comuna      String @db.VarChar(20)
+  referencia  String @db.VarChar(200)
+  pedido      Pedido @relation(fields: [idPedido], references: [idPedido])
+}
+
+model MovimientoStock {
+  idMovimiento       Int              @id @default(autoincrement())
+  idVariante         Int
+  idPedidoReferencia Int?
+  fechaMovimiento    DateTime
+  tipoMovimiento     String           @db.VarChar(20)
+  motivoMovimiento   String           @db.VarChar(50)
+  cantidad           Int
+  nota               String           @db.VarChar(250)
+  varianteProducto   VarianteProducto @relation(fields: [idVariante], references: [idVariante])
+  pedidoReferencia   Pedido?          @relation(fields: [idPedidoReferencia], references: [idPedido])
+
+  @@index([idVariante])
+  @@index([idPedidoReferencia])
+}
+
+model Alerta {
+  idAlerta         Int               @id @default(autoincrement())
+  idPedido         Int?
+  idVariante       Int?
+  tipoAlerta       String            @db.VarChar(50)
+  mensaje          String            @db.VarChar(250)
+  fechaCreacion    DateTime
+  estadoAlerta     String            @db.VarChar(30)
+  pedido           Pedido?           @relation(fields: [idPedido], references: [idPedido])
+  varianteProducto VarianteProducto? @relation(fields: [idVariante], references: [idVariante])
+
+  @@index([idPedido])
+  @@index([idVariante])
+}
+
+model ReporteDiario {
+  idReporte       Int              @id @default(autoincrement())
+  fechaReporte    DateTime         @db.Date
+  estadoReporte   String           @db.VarChar(30)
+  totalVentas     Decimal          @db.Decimal(8, 2)
+  totalPedidos    Int
+  totalPagado     Decimal          @db.Decimal(8, 2)
+  totalPendiente  Decimal          @db.Decimal(8, 2)
+  generadoPor     String           @db.VarChar(20)
+  fechaGeneracion DateTime
+  reportesDetalle ReporteDetalle[]
+}
+
+model ReporteDetalle {
+  idReporteDetalle Int              @id @default(autoincrement())
+  idReporte        Int
+  idVariante       Int
+  cantidadVendida  Int
+  totalVendido     Decimal          @db.Decimal(8, 2)
+  reporteDiario    ReporteDiario    @relation(fields: [idReporte], references: [idReporte])
+  varianteProducto VarianteProducto @relation(fields: [idVariante], references: [idVariante])
+
+  @@index([idReporte])
+  @@index([idVariante])
+}
+
+model PrediccionDemanda {
+  idPrediccion     Int              @id @default(autoincrement())
+  idVariante       Int
+  fechaPrediccion  DateTime         @map("fechaPredicción") @db.Date
+  cantidadSugerida Int
+  criterioCalculo  String           @db.VarChar(250)
+  fechaCalculo     DateTime
+  varianteProducto VarianteProducto @relation(fields: [idVariante], references: [idVariante])
+
+  @@index([idVariante])
+}
