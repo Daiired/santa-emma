@@ -118,6 +118,7 @@ export type CreateOrderPaymentPayload = {
 
 export type CreateOrderPayload = {
   idCliente: number;
+  fechaPedido?: string;
   fechaEntrega: string;
   tipoPedido: OrderType;
   estadoPedido: OrderStatus;
@@ -131,6 +132,26 @@ export type CreateOrderPayload = {
   };
 };
 
+
+export type UpdateOrderPayload = {
+  idCliente: number;
+  cliente: {
+    nombreCliente: string;
+    telefono: string;
+    observacion: string;
+  };
+  fechaPedido: string;
+  fechaEntrega: string;
+  tipoPedido: OrderType;
+  estadoPedido: OrderStatus;
+  observacionGeneral: string;
+  detallesPedido: CreateOrderItemPayload[];
+  direccionEntrega?: {
+    direccion: string;
+    comuna: string;
+    referencia: string;
+  };
+};
 export type UpdateOrderStatusPayload = {
   estadoPedido: OrderStatus;
 };

@@ -160,6 +160,22 @@ export async function marcarAlertaRevisadaService(idAlerta: number) {
   });
 }
 
+export async function marcarAlertaActivaService(idAlerta: number) {
+  await obtenerAlertaPorIdOError(idAlerta);
+
+  return prisma.alerta.update({
+    where: {
+      idAlerta
+    },
+    data: {
+      estadoAlerta: ALERT_STATUS.active
+    },
+    include: {
+      pedido: true,
+      varianteProducto: true
+    }
+  });
+}
 export async function resolverAlertaService(idAlerta: number) {
   await obtenerAlertaPorIdOError(idAlerta);
 
@@ -177,6 +193,76 @@ export async function resolverAlertaService(idAlerta: number) {
   });
 }
 
+export async function resolverAlertasStockSiCorresponde(
+  tx: Prisma.TransactionClient,
+  idVariante: number,
+  stockActual: number,
+  stockMinimo: number
+) {
+  if (stockActual <= stockMinimo) {
+    return;
+  }
+
+  await tx.alerta.updateMany({
+    where: {
+      idVariante,
+      tipoAlerta: ALERT_TYPE.lowStock,
+      estadoAlerta: {
+        in: [ALERT_STATUS.active, ALERT_STATUS.reviewed]
+      }
+    },
+    data: {
+      estadoAlerta: ALERT_STATUS.resolved
+    }
+  });
+}
+
+export async function resolverAlertasPagoSiCorresponde(
+  tx: Prisma.TransactionClient,
+  idPedido: number,
+  subtotal: number,
+  montoPagado: number
+) {
+  if (montoPagado < subtotal) {
+    return;
+  }
+
+  await tx.alerta.updateMany({
+    where: {
+      idPedido,
+      tipoAlerta: ALERT_TYPE.pendingPayment,
+      estadoAlerta: {
+        in: [ALERT_STATUS.active, ALERT_STATUS.reviewed]
+      }
+    },
+    data: {
+      estadoAlerta: ALERT_STATUS.resolved
+    }
+  });
+}
+
+export async function resolverAlertasPedidoProximoSiCorresponde(
+  tx: Prisma.TransactionClient,
+  idPedido: number,
+  estadoPedido: string
+) {
+  if (!["listo", "entregado", "cancelado"].includes(estadoPedido)) {
+    return;
+  }
+
+  await tx.alerta.updateMany({
+    where: {
+      idPedido,
+      tipoAlerta: ALERT_TYPE.upcomingOrder,
+      estadoAlerta: {
+        in: [ALERT_STATUS.active, ALERT_STATUS.reviewed]
+      }
+    },
+    data: {
+      estadoAlerta: ALERT_STATUS.resolved
+    }
+  });
+}
 export async function crearAlertaActivaSiNoExiste(
   tx: Prisma.TransactionClient,
   input: CreateAlertInput

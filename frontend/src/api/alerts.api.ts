@@ -42,6 +42,12 @@ export function reviewAlert(alertId: number): Promise<Alert> {
   });
 }
 
+export function unreviewAlert(alertId: number): Promise<Alert> {
+  return apiRequest<Alert>(`/alerts/${alertId}/unreview`, {
+    method: "PATCH"
+  });
+}
+
 export function resolveAlert(alertId: number): Promise<Alert> {
   return apiRequest<Alert>(`/alerts/${alertId}/resolve`, {
     method: "PATCH"

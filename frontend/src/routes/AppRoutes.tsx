@@ -25,6 +25,7 @@ export function AppRoutes() {
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/orders" element={<OrdersPage />} />
           <Route path="/orders/new" element={<NewOrderPage />} />
+          <Route path="/orders/:orderId/edit" element={<NewOrderPage />} />
           <Route path="/orders/:orderId" element={<OrderDetailPage />} />
           <Route element={<RoleRoute allowedRoles={["Administrador"]} />}>
             <Route path="/products" element={<ProductsPage />} />

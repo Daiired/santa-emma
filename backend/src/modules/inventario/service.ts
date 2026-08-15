@@ -6,7 +6,10 @@ import { prisma } from "../../lib/prisma";
 import { AppError } from "../../utils/app-error";
 import { buildPaginatedResponse, getPagination } from "../../utils/pagination";
 import { ALERT_TYPE } from "../alerta/domain";
-import { crearAlertaActivaSiNoExiste } from "../alerta/service";
+import {
+  crearAlertaActivaSiNoExiste,
+  resolverAlertasStockSiCorresponde
+} from "../alerta/service";
 import type { createInventoryMovementSchema } from "./domain";
 
 type CrearMovimientoInventarioPayload = z.infer<typeof createInventoryMovementSchema>;
@@ -128,6 +131,13 @@ export async function crearMovimientoInventarioService(
         tipoAlerta: ALERT_TYPE.lowStock,
         mensaje: `Stock bajo para ${variante.nombreVariante}. Stock actual: ${nuevoStock}, minimo: ${variante.stockMinimo}.`
       });
+    } else {
+      await resolverAlertasStockSiCorresponde(
+        tx,
+        variante.idVariante,
+        nuevoStock,
+        variante.stockMinimo
+      );
     }
 
     return movimiento;

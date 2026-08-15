@@ -288,7 +288,7 @@ export function OrdersPage() {
                       <td>{formatCurrency(order.subtotal)}</td>
                       <td>
                         <Link
-                          className="table-link"
+                          className="table-action-button"
                           to={`/orders/${order.idPedido}`}
                         >
                           Ver detalle

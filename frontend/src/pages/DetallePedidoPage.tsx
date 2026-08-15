@@ -181,6 +181,9 @@ export function OrderDetailPage() {
           <Link className="button button--secondary" to="/orders">
             Volver al listado
           </Link>
+          <Link className="button button--primary" to={`/orders/${order.idPedido}/edit`}>
+            Editar pedido
+          </Link>
         </div>
       </div>
 

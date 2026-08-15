@@ -3,8 +3,8 @@ import { Link } from "react-router-dom";
 
 import {
   listAlerts,
-  resolveAlert,
-  reviewAlert
+  reviewAlert,
+  unreviewAlert
 } from "../api/alerts.api";
 import { Badge } from "../components/ui/Insignia";
 import { Button } from "../components/ui/Boton";
@@ -14,13 +14,22 @@ import type { Alert, AlertsQuery } from "../types/alert.types";
 import type { PaginatedResponse } from "../types/api.types";
 import { formatDateTime } from "../utils/formatDate";
 
-const initialQuery: AlertsQuery = {
-  date: "",
-  limit: 10,
-  page: 1,
-  status: "",
-  type: ""
-};
+function getTodayInputDate(): string {
+  const today = new Date();
+  const localDate = new Date(today.getTime() - today.getTimezoneOffset() * 60000);
+
+  return localDate.toISOString().slice(0, 10);
+}
+
+function getInitialQuery(): AlertsQuery {
+  return {
+    date: getTodayInputDate(),
+    limit: 10,
+    page: 1,
+    status: "activa",
+    type: ""
+  };
+}
 
 const alertTypeLabels: Record<string, string> = {
   pago_pendiente: "Pago pendiente",
@@ -32,7 +41,7 @@ const alertTypeLabels: Record<string, string> = {
 const alertStatusLabels: Record<string, string> = {
   activa: "Activa",
   resuelta: "Resuelta",
-  revisada: "Revisada"
+  revisada: "Vista"
 };
 
 function getStatusTone(status: string) {
@@ -56,9 +65,48 @@ function formatAlertMessage(message: string): string {
   );
 }
 
+function getAlertAction(alert: Alert): { label: string; to: string } | null {
+  if (alert.tipoAlerta === "stock_bajo" || alert.tipoAlerta === "posible_sobreventa") {
+    return {
+      label: "Ajustar stock",
+      to: "/stock"
+    };
+  }
+
+  if (alert.tipoAlerta === "pago_pendiente" && alert.pedido) {
+    return {
+      label: "Registrar pago",
+      to: `/orders/${alert.pedido.idPedido}`
+    };
+  }
+
+  if (alert.tipoAlerta === "pedido_proximo" && alert.pedido) {
+    return {
+      label: "Ver pedido",
+      to: `/orders/${alert.pedido.idPedido}`
+    };
+  }
+
+  if (alert.pedido) {
+    return {
+      label: "Ver pedido",
+      to: `/orders/${alert.pedido.idPedido}`
+    };
+  }
+
+  if (alert.varianteProducto) {
+    return {
+      label: "Ver stock",
+      to: "/stock"
+    };
+  }
+
+  return null;
+}
+
 export function AlertsPage() {
-  const [query, setQuery] = useState<AlertsQuery>(initialQuery);
-  const [appliedQuery, setAppliedQuery] = useState<AlertsQuery>(initialQuery);
+  const [query, setQuery] = useState<AlertsQuery>(() => getInitialQuery());
+  const [appliedQuery, setAppliedQuery] = useState<AlertsQuery>(() => getInitialQuery());
   const [alertsResponse, setAlertsResponse] =
     useState<PaginatedResponse<Alert> | null>(null);
   const [selectedAlertId, setSelectedAlertId] = useState<number | null>(null);
@@ -90,7 +138,7 @@ export function AlertsPage() {
   const alerts = useMemo(() => alertsResponse?.data ?? [], [alertsResponse]);
   const pagination = alertsResponse?.pagination;
   const activeCount = alerts.filter((alert) => alert.estadoAlerta === "activa").length;
-  const reviewedCount = alerts.filter(
+  const seenCount = alerts.filter(
     (alert) => alert.estadoAlerta === "revisada"
   ).length;
   const resolvedCount = alerts.filter(
@@ -114,8 +162,8 @@ export function AlertsPage() {
     await loadAlerts();
   }
 
-  async function handleResolve(alertId: number) {
-    await resolveAlert(alertId);
+  async function handleUnreview(alertId: number) {
+    await unreviewAlert(alertId);
     await loadAlerts();
   }
 
@@ -157,8 +205,8 @@ export function AlertsPage() {
           <small>En pagina actual</small>
         </Card>
         <Card className="metric-card">
-          <span>Revisadas</span>
-          <strong>{reviewedCount}</strong>
+          <span>Vistas</span>
+          <strong>{seenCount}</strong>
           <small>En pagina actual</small>
         </Card>
         <Card className="metric-card">
@@ -207,16 +255,11 @@ export function AlertsPage() {
             >
               <option value="">Todos</option>
               <option value="activa">Activa</option>
-              <option value="revisada">Revisada</option>
+              <option value="revisada">Vista</option>
               <option value="resuelta">Resuelta</option>
             </select>
           </label>
-          <label className="field">
-            <span>Prioridad</span>
-            <select disabled value="">
-              <option value="">Todas</option>
-            </select>
-          </label>
+
           <Input
             label="Fecha creacion"
             name="date"
@@ -235,8 +278,9 @@ export function AlertsPage() {
               type="button"
               variant="secondary"
               onClick={() => {
-                setQuery(initialQuery);
-                setAppliedQuery(initialQuery);
+                const cleanQuery = getInitialQuery();
+                setQuery(cleanQuery);
+                setAppliedQuery(cleanQuery);
               }}
             >
               Limpiar
@@ -245,8 +289,8 @@ export function AlertsPage() {
         </form>
       </Card>
 
-      <section className="order-form-grid">
-        <Card>
+      <section className="alerts-layout">
+        <Card className="alerts-list-card">
           <div className="card-heading">
             <h2>Listado de alertas activas</h2>
             <div className="inline-actions">
@@ -312,28 +356,39 @@ export function AlertsPage() {
                         </td>
                         <td>
                           <div className="table-actions">
-                            <button
-                              className="table-link"
-                              disabled={alert.estadoAlerta !== "activa"}
-                              type="button"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void handleReview(alert.idAlerta);
-                              }}
-                            >
-                              Revisar
-                            </button>
-                            <button
-                              className="table-link"
-                              disabled={alert.estadoAlerta === "resuelta"}
-                              type="button"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void handleResolve(alert.idAlerta);
-                              }}
-                            >
-                              Resolver
-                            </button>
+                            {getAlertAction(alert) ? (
+                              <Link
+                                className="table-action-button"
+                                to={getAlertAction(alert)?.to ?? "/alerts"}
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                {getAlertAction(alert)?.label}
+                              </Link>
+                            ) : null}
+                            {alert.estadoAlerta === "activa" ? (
+                              <button
+                                className="table-action-button table-action-button--muted"
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void handleReview(alert.idAlerta);
+                                }}
+                              >
+                                Visto
+                              </button>
+                            ) : null}
+                            {alert.estadoAlerta === "revisada" ? (
+                              <button
+                                className="table-action-button table-action-button--muted"
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void handleUnreview(alert.idAlerta);
+                                }}
+                              >
+                                Quitar visto
+                              </button>
+                            ) : null}
                           </div>
                         </td>
                       </tr>
@@ -372,7 +427,7 @@ export function AlertsPage() {
           )}
         </Card>
 
-        <Card>
+        <Card className="alerts-detail-card">
           <div className="card-heading">
             <h2>Detalle de alerta seleccionada</h2>
           </div>

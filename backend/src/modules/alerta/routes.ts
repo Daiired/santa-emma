@@ -7,7 +7,8 @@ import {
   listActiveAlerts,
   listAlerts,
   resolveAlert,
-  reviewAlert
+  reviewAlert,
+  unreviewAlert
 } from "./controller";
 
 export const alertRoutes = Router();
@@ -24,5 +25,7 @@ alertRoutes.get("/active", listActiveAlerts);
 alertRoutes.post("/generate", generateAlerts);
 // PATCH /alerts/:alertId/review
 alertRoutes.patch("/:alertId/review", reviewAlert);
+// PATCH /alerts/:alertId/unreview
+alertRoutes.patch("/:alertId/unreview", unreviewAlert);
 // PATCH /alerts/:alertId/resolve
 alertRoutes.patch("/:alertId/resolve", resolveAlert);

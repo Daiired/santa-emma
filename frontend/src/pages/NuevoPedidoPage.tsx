@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { listCategories } from "../api/categories.api";
 import { createCustomer, listCustomers } from "../api/customers.api";
-import { createOrder } from "../api/pedidos.api";
+import { createOrder, getOrderById, updateOrder } from "../api/pedidos.api";
 import { listProducts } from "../api/productos.api";
 import { Button } from "../components/ui/Boton";
 import { Card } from "../components/ui/Tarjeta";
 import { Input } from "../components/ui/Campo";
 import type { Customer } from "../types/customer.types";
-import type { OrderType } from "../types/pedido.types";
+import type { OrderStatus, OrderType } from "../types/pedido.types";
 import type {
   Category,
   Product
@@ -50,11 +50,22 @@ function formatPaymentMethod(method: string): string {
   return method.charAt(0).toUpperCase() + method.slice(1);
 }
 
+function toInputDateTime(value: Date | string): string {
+  const date = typeof value === "string" ? new Date(value) : value;
+  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+
+  return localDate.toISOString().slice(0, 16);
+}
+
+function getInitialOrderDate(): string {
+  return toInputDateTime(new Date());
+}
+
 function getInitialDeliveryDate(): string {
   const date = new Date();
   date.setHours(date.getHours() + 2, 0, 0, 0);
 
-  return date.toISOString().slice(0, 16);
+  return toInputDateTime(date);
 }
 
 function toApiDateTime(value: string): string {
@@ -78,6 +89,9 @@ function getNumberValue(value: number | ""): number {
 
 export function NewOrderPage() {
   const navigate = useNavigate();
+  const { orderId } = useParams();
+  const parsedOrderId = Number(orderId);
+  const isEditMode = Number.isFinite(parsedOrderId) && parsedOrderId > 0;
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [customerResults, setCustomerResults] = useState<Customer[]>([]);
@@ -89,6 +103,8 @@ export function NewOrderPage() {
     telefono: ""
   });
   const [tipoPedido, setTipoPedido] = useState<OrderType>("retiro");
+  const [estadoPedido, setEstadoPedido] = useState<OrderStatus>("pendiente");
+  const [fechaPedido, setFechaPedido] = useState(getInitialOrderDate());
   const [fechaEntrega, setFechaEntrega] = useState(getInitialDeliveryDate());
   const [observacionGeneral, setObservacionGeneral] = useState("Sin observacion");
   const [deliveryForm, setDeliveryForm] = useState<DeliveryForm>({
@@ -107,7 +123,10 @@ export function NewOrderPage() {
   const [paymentMethod, setPaymentMethod] = useState("efectivo");
   const [paymentObservation, setPaymentObservation] = useState("Pago inicial");
   const [initialPayments, setInitialPayments] = useState<InitialPaymentDraft[]>([]);
+  const [currentPaidAmount, setCurrentPaidAmount] = useState(0);
+  const [isLoadingOrder, setIsLoadingOrder] = useState(false);
   const [error, setError] = useState("");
+  const [stockWarning, setStockWarning] = useState("");
   const [success, setSuccess] = useState("");
   const [isLoadingCatalog, setIsLoadingCatalog] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -139,6 +158,58 @@ export function NewOrderPage() {
       });
   }, []);
 
+  useEffect(() => {
+    if (!isEditMode) return;
+
+    setIsLoadingOrder(true);
+    setError("");
+
+    getOrderById(parsedOrderId)
+      .then((order) => {
+        setCustomerForm({
+          idCliente: order.cliente.idCliente,
+          nombreCliente: order.cliente.nombreCliente,
+          observacion: order.cliente.observacion || "Sin observacion",
+          telefono: order.cliente.telefono
+        });
+        setCustomerSearch(order.cliente.nombreCliente);
+        setTipoPedido(order.tipoPedido);
+        setEstadoPedido(order.estadoPedido);
+        setFechaPedido(toInputDateTime(order.fechaPedido));
+        setFechaEntrega(toInputDateTime(order.fechaEntrega));
+        setObservacionGeneral(order.observacionGeneral || "Sin observacion");
+        setCurrentPaidAmount(Number(order.montoPagado));
+        setInitialPayments([]);
+        setItems(
+          order.detallesPedido.map((detail) => ({
+            cargoExtra: Number(detail.cargoExtra),
+            cantidad: detail.cantidad,
+            idVariante: detail.idVariante,
+            nombreProducto: detail.varianteProducto.producto.nombreProducto,
+            nombreVariante: detail.varianteProducto.nombreVariante,
+            observacionPersonalizada:
+              detail.observacionPersonalizada || "Sin observacion",
+            precioUnitario: Number(detail.precioUnitario)
+          }))
+        );
+        setDeliveryForm({
+          comuna: order.direccionEntrega?.comuna ?? "",
+          direccion: order.direccionEntrega?.direccion ?? "",
+          referencia: order.direccionEntrega?.referencia ?? "Sin referencia"
+        });
+      })
+      .catch((orderError) => {
+        const message =
+          orderError instanceof Error
+            ? orderError.message
+            : "No se pudo cargar el pedido para editar";
+
+        setError(message);
+      })
+      .finally(() => {
+        setIsLoadingOrder(false);
+      });
+  }, [isEditMode, parsedOrderId]);
   const filteredProducts = useMemo(
     () =>
       selectedCategoryId
@@ -211,6 +282,7 @@ export function NewOrderPage() {
 
   function handleAddItem() {
     setError("");
+    setStockWarning("");
 
     if (!selectedProduct || !selectedVariant) {
       setError("Selecciona categoria, producto y variante antes de agregar.");
@@ -225,22 +297,51 @@ export function NewOrderPage() {
       return;
     }
 
-    if (selectedVariant.stockActual < parsedQuantity) {
-      setError(`Stock insuficiente para ${selectedVariant.nombreVariante}.`);
-      return;
+    const existingItem = items.find((item) => item.idVariante === selectedVariant.idVariante);
+    const existingQuantity = existingItem ? getNumberValue(existingItem.cantidad) : 0;
+    const availableQuantity = isEditMode
+      ? selectedVariant.stockActual
+      : selectedVariant.stockActual - existingQuantity;
+
+    if (availableQuantity < parsedQuantity) {
+      const shortage = parsedQuantity - availableQuantity;
+      setStockWarning(
+        `Stock insuficiente para ${selectedVariant.nombreVariante}. Disponible: ${Math.max(0, availableQuantity)}. ` +
+          `Se registrara igual y quedaran ${shortage} unidad(es) comprometidas para producir o reponer.`
+      );
     }
 
-    const item: OrderItemDraft = {
-      cargoExtra: parsedExtraCharge,
-      cantidad: parsedQuantity,
-      idVariante: selectedVariant.idVariante,
-      nombreProducto: selectedProduct.nombreProducto,
-      nombreVariante: selectedVariant.nombreVariante,
-      observacionPersonalizada: customObservation || "Sin observacion",
-      precioUnitario: Number(selectedVariant.precio)
-    };
+    const observationToApply = customObservation || "Sin observacion";
 
-    setItems((currentItems) => [...currentItems, item]);
+    setItems((currentItems) => {
+      const existingIndex = currentItems.findIndex((item) => item.idVariante === selectedVariant.idVariante);
+
+      if (existingIndex === -1) {
+        const item: OrderItemDraft = {
+          cargoExtra: parsedExtraCharge,
+          cantidad: parsedQuantity,
+          idVariante: selectedVariant.idVariante,
+          nombreProducto: selectedProduct.nombreProducto,
+          nombreVariante: selectedVariant.nombreVariante,
+          observacionPersonalizada: observationToApply,
+          precioUnitario: Number(selectedVariant.precio)
+        };
+
+        return [...currentItems, item];
+      }
+
+      return currentItems.map((item, itemIndex) =>
+        itemIndex === existingIndex
+          ? {
+              ...item,
+              cargoExtra: getNumberValue(item.cargoExtra) + parsedExtraCharge,
+              cantidad: getNumberValue(item.cantidad) + parsedQuantity,
+              observacionPersonalizada:
+                observationToApply !== "Sin observacion" ? observationToApply : item.observacionPersonalizada
+            }
+          : item
+      );
+    });
     setSelectedVariantId("");
     setQuantity(1);
     setExtraCharge("");
@@ -266,6 +367,18 @@ export function NewOrderPage() {
     );
   }
 
+  function updateItemExtraCharge(index: number, value: number | "") {
+    setItems((currentItems) =>
+      currentItems.map((item, itemIndex) =>
+        itemIndex === index
+          ? {
+              ...item,
+              cargoExtra: value
+            }
+          : item
+      )
+    );
+  }
   function updateItemObservation(index: number, value: string) {
     setItems((currentItems) =>
       currentItems.map((item, itemIndex) =>
@@ -352,7 +465,7 @@ export function NewOrderPage() {
       return;
     }
 
-    if (totalInitialPayments > totalAmount) {
+    if (!isEditMode && totalInitialPayments > totalAmount) {
       setError("Los pagos iniciales no pueden superar el total del pedido.");
       return;
     }
@@ -362,27 +475,58 @@ export function NewOrderPage() {
       return;
     }
 
+    if (isEditMode && currentPaidAmount > totalAmount) {
+      setError("El total editado no puede quedar menor al monto pagado.");
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
       const idCliente = await resolveCustomerId();
+      const detallesPedido = items.map((item) => ({
+        cargoExtra: getNumberValue(item.cargoExtra),
+        cantidad: getNumberValue(item.cantidad),
+        idVariante: item.idVariante,
+        observacionPersonalizada: item.observacionPersonalizada || "Sin observacion"
+      }));
+      const direccionEntrega =
+        tipoPedido === "delivery"
+          ? {
+              comuna: deliveryForm.comuna || "Sin comuna",
+              direccion: deliveryForm.direccion,
+              referencia: deliveryForm.referencia || "Sin referencia"
+            }
+          : undefined;
+
+      if (isEditMode) {
+        const order = await updateOrder(parsedOrderId, {
+          cliente: {
+            nombreCliente: customerForm.nombreCliente.trim(),
+            observacion: customerForm.observacion || "Sin observacion",
+            telefono: customerForm.telefono.trim()
+          },
+          detallesPedido,
+          direccionEntrega,
+          estadoPedido,
+          fechaEntrega: toApiDateTime(fechaEntrega),
+          fechaPedido: toApiDateTime(fechaPedido),
+          idCliente,
+          observacionGeneral: observacionGeneral || "Sin observacion",
+          tipoPedido
+        });
+
+        setSuccess("Pedido actualizado correctamente.");
+        navigate(`/orders/${order.idPedido}`);
+        return;
+      }
+
       const order = await createOrder({
-        detallesPedido: items.map((item) => ({
-          cargoExtra: getNumberValue(item.cargoExtra),
-          cantidad: getNumberValue(item.cantidad),
-          idVariante: item.idVariante,
-          observacionPersonalizada: item.observacionPersonalizada
-        })),
-        direccionEntrega:
-          tipoPedido === "delivery"
-            ? {
-                comuna: deliveryForm.comuna || "Sin comuna",
-                direccion: deliveryForm.direccion,
-                referencia: deliveryForm.referencia || "Sin referencia"
-              }
-            : undefined,
+        detallesPedido,
+        direccionEntrega,
         estadoPedido: "pendiente",
         fechaEntrega: toApiDateTime(fechaEntrega),
+        fechaPedido: toApiDateTime(fechaPedido),
         idCliente,
         observacionGeneral: observacionGeneral || "Sin observacion",
         pagos: initialPayments.map((payment) => ({
@@ -411,10 +555,11 @@ export function NewOrderPage() {
     <form className="page-stack" onSubmit={handleSubmit}>
       <div className="page-heading">
         <div>
-          <h1>Registrar pedido o reserva</h1>
+          <h1>{isEditMode ? `Editar pedido #${parsedOrderId}` : "Registrar pedido o reserva"}</h1>
           <p>
-            Ingresa los datos del cliente, productos solicitados, fecha de
-            entrega y observaciones del pedido.
+            {isEditMode
+              ? "Modifica cliente, productos, entrega y observaciones del pedido."
+              : "Ingresa los datos del cliente, productos solicitados, fecha de entrega y observaciones del pedido."}
           </p>
         </div>
         <div className="header-actions-inline">
@@ -422,12 +567,14 @@ export function NewOrderPage() {
             Volver al listado
           </Link>
           <Button disabled={isSubmitting} type="submit">
-            {isSubmitting ? "Guardando..." : "Guardar pedido"}
+            {isSubmitting ? "Guardando..." : isEditMode ? "Guardar cambios" : "Guardar pedido"}
           </Button>
         </div>
       </div>
 
+      {isLoadingOrder ? <p className="form-success">Cargando pedido para editar...</p> : null}
       {error ? <p className="form-error">{error}</p> : null}
+      {stockWarning ? <p className="form-warning">{stockWarning}</p> : null}
       {success ? <p className="form-success">{success}</p> : null}
 
       <section className="order-form-grid">
@@ -467,7 +614,7 @@ export function NewOrderPage() {
               onChange={(event) =>
                 setCustomerForm((current) => ({
                   ...current,
-                  idCliente: "",
+                  idCliente: isEditMode ? current.idCliente : "",
                   nombreCliente: event.target.value
                 }))
               }
@@ -481,7 +628,7 @@ export function NewOrderPage() {
               onChange={(event) =>
                 setCustomerForm((current) => ({
                   ...current,
-                  idCliente: "",
+                  idCliente: isEditMode ? current.idCliente : "",
                   telefono: event.target.value
                 }))
               }
@@ -518,12 +665,32 @@ export function NewOrderPage() {
               </select>
             </label>
             <Input
+              label="Fecha pedido"
+              name="fechaPedido"
+              onChange={(event) => setFechaPedido(event.target.value)}
+              type="datetime-local"
+              value={fechaPedido}
+            />
+            <Input
               label="Fecha y hora entrega"
               name="fechaEntrega"
               onChange={(event) => setFechaEntrega(event.target.value)}
               type="datetime-local"
               value={fechaEntrega}
             />
+            <label className="field">
+              <span>Estado pedido</span>
+              <select
+                onChange={(event) => setEstadoPedido(event.target.value as OrderStatus)}
+                value={estadoPedido}
+              >
+                <option value="pendiente">Pendiente</option>
+                <option value="en preparacion">En preparacion</option>
+                <option value="listo">Listo</option>
+                <option value="entregado">Entregado</option>
+                <option value="cancelado">Cancelado</option>
+              </select>
+            </label>
             <label className="field form-grid__wide">
               <span>Observacion general</span>
               <textarea
@@ -634,6 +801,7 @@ export function NewOrderPage() {
                 <th>Producto / Variante</th>
                 <th>Cantidad</th>
                 <th>Precio unitario</th>
+                <th>Cargo extra</th>
                 <th>Observacion</th>
                 <th>Subtotal</th>
                 <th>Accion</th>
@@ -663,6 +831,20 @@ export function NewOrderPage() {
                     <td>{formatCurrency(item.precioUnitario)}</td>
                     <td>
                       <input
+                        className="table-input"
+                        min={0}
+                        onChange={(event) =>
+                          updateItemExtraCharge(
+                            index,
+                            parseNumberInput(event.target.value)
+                          )
+                        }
+                        type="number"
+                        value={item.cargoExtra}
+                      />
+                    </td>
+                    <td>
+                      <input
                         className="table-input table-input--wide"
                         onChange={(event) =>
                           updateItemObservation(index, event.target.value)
@@ -673,7 +855,7 @@ export function NewOrderPage() {
                     <td>{formatCurrency(getItemSubtotal(item))}</td>
                     <td>
                       <button
-                        className="table-link"
+                        className="table-action-button table-action-button--muted"
                         type="button"
                         onClick={() => removeItem(index)}
                       >
@@ -684,7 +866,7 @@ export function NewOrderPage() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={6}>Agrega productos para crear el pedido.</td>
+                  <td colSpan={7}>Agrega productos para crear el pedido.</td>
                 </tr>
               )}
             </tbody>
@@ -751,86 +933,95 @@ export function NewOrderPage() {
             </div>
             <div>
               <span>Estado</span>
-              <strong>Pendiente</strong>
+              <strong>{isEditMode ? "Editando" : "Pendiente"}</strong>
             </div>
           </div>
-          <div className="payment-builder">
-            <h3>Pagos iniciales</h3>
-          </div>
-          <div className="form-grid form-grid--two payment-form-grid">
-            <Input
-              label="Pago inicial"
-              min={0}
-              name="initialPayment"
-              onChange={(event) =>
-                setInitialPayment(parseNumberInput(event.target.value))
-              }
-              type="number"
-              value={initialPayment}
-            />
-            <label className="field">
-              <span>Metodo de pago</span>
-              <select
-                onChange={(event) => setPaymentMethod(event.target.value)}
-                value={paymentMethod}
-              >
-                <option value="efectivo">Efectivo</option>
-                <option value="transferencia">Transferencia</option>
-                <option value="debito">Debito</option>
-                <option value="credito">Credito</option>
-                <option value="otro">Otro</option>
-              </select>
-            </label>
-            <Input
-              className="form-grid__wide"
-              label="Observacion pago"
-              name="paymentObservation"
-              onChange={(event) => setPaymentObservation(event.target.value)}
-              value={paymentObservation}
-            />
-          </div>
-
-          {initialPayments.length ? (
-            <div className="initial-payments-list">
-              {initialPayments.map((payment) => (
-                <div key={payment.id}>
-                  <span>
-                    {formatPaymentMethod(payment.metodoPago)} |{" "}
-                    {formatCurrency(payment.monto)} | {payment.observacion}
-                  </span>
-                  <button
-                    className="table-link"
-                    type="button"
-                    onClick={() => removeInitialPayment(payment.id)}
+          {isEditMode ? (
+            <div className="helper-text">
+              Los pagos existentes no se editan en esta pantalla. Monto pagado actual:{" "}
+              <strong>{formatCurrency(currentPaidAmount)}</strong>.
+            </div>
+          ) : (
+            <>
+              <div className="payment-builder">
+                <h3>Pagos iniciales</h3>
+              </div>
+              <div className="form-grid form-grid--two payment-form-grid">
+                <Input
+                  label="Pago inicial"
+                  min={0}
+                  name="initialPayment"
+                  onChange={(event) =>
+                    setInitialPayment(parseNumberInput(event.target.value))
+                  }
+                  type="number"
+                  value={initialPayment}
+                />
+                <label className="field">
+                  <span>Metodo de pago</span>
+                  <select
+                    onChange={(event) => setPaymentMethod(event.target.value)}
+                    value={paymentMethod}
                   >
-                    Quitar
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : null}
+                    <option value="efectivo">Efectivo</option>
+                    <option value="transferencia">Transferencia</option>
+                    <option value="debito">Debito</option>
+                    <option value="credito">Credito</option>
+                    <option value="otro">Otro</option>
+                  </select>
+                </label>
+                <Input
+                  className="form-grid__wide"
+                  label="Observacion pago"
+                  name="paymentObservation"
+                  onChange={(event) => setPaymentObservation(event.target.value)}
+                  value={paymentObservation}
+                />
+              </div>
 
-          <div className="payment-actions-row">
-            <Button
-              disabled={initialPayments.length >= 3}
-              type="button"
-              variant="secondary"
-              onClick={handleAddInitialPayment}
-            >
-              + Agregar pago inicial
-            </Button>
-            <div className="initial-payments-total">
-              <span>Total pagos iniciales</span>
-              <strong>{formatCurrency(totalInitialPayments)}</strong>
-            </div>
-          </div>
+              {initialPayments.length ? (
+                <div className="initial-payments-list">
+                  {initialPayments.map((payment) => (
+                    <div key={payment.id}>
+                      <span>
+                        {formatPaymentMethod(payment.metodoPago)} |{" "}
+                        {formatCurrency(payment.monto)} | {payment.observacion}
+                      </span>
+                      <button
+                        className="table-action-button table-action-button--muted"
+                        type="button"
+                        onClick={() => removeInitialPayment(payment.id)}
+                      >
+                        Quitar
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="payment-actions-row">
+                <Button
+                  disabled={initialPayments.length >= 3}
+                  type="button"
+                  variant="secondary"
+                  onClick={handleAddInitialPayment}
+                >
+                  + Agregar pago inicial
+                </Button>
+                <div className="initial-payments-total">
+                  <span>Total pagos iniciales</span>
+                  <strong>{formatCurrency(totalInitialPayments)}</strong>
+                </div>
+              </div>
+            </>
+          )}
 
           <div className="header-actions-inline summary-actions">
             <Link className="button button--secondary" to="/orders">
               Cancelar
             </Link>
             <Button disabled={isSubmitting} type="submit">
-              {isSubmitting ? "Guardando..." : "Guardar pedido"}
+              {isSubmitting ? "Guardando..." : isEditMode ? "Guardar cambios" : "Guardar pedido"}
             </Button>
           </div>
         </Card>

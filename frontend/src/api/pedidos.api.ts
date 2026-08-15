@@ -5,6 +5,7 @@ import type {
   OrderDetail,
   OrderListItem,
   OrdersQuery,
+  UpdateOrderPayload,
   UpdateOrderStatusPayload
 } from "../types/pedido.types";
 
@@ -41,6 +42,16 @@ export function getOrderById(orderId: number): Promise<OrderDetail> {
   return apiRequest<OrderDetail>(`/orders/${orderId}`);
 }
 
+
+export function updateOrder(
+  orderId: number,
+  payload: UpdateOrderPayload
+): Promise<OrderDetail> {
+  return apiRequest<OrderDetail>(`/orders/${orderId}`, {
+    body: payload,
+    method: "PATCH"
+  });
+}
 export function updateOrderStatus(
   orderId: number,
   payload: UpdateOrderStatusPayload

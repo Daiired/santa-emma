@@ -47,9 +47,30 @@ export const listOrdersQuerySchema = z.object({
 
 export const updateOrderSchema = z.object({
   idCliente: z.coerce.number().int().positive().optional(),
+  cliente: z.object({
+    nombreCliente: z.string().min(1),
+    telefono: z.string().min(1),
+    observacion: z.string().min(1).default("Sin observacion")
+  }).optional(),
+  fechaPedido: z.string().datetime().optional(),
   fechaEntrega: z.string().datetime().optional(),
   tipoPedido: z.enum(["retiro", "local", "delivery"]).optional(),
+  estadoPedido: z.enum([
+    "pendiente",
+    "en preparacion",
+    "listo",
+    "entregado",
+    "cancelado"
+  ]).optional(),
   observacionGeneral: z.string().min(1).optional(),
+  detallesPedido: z.array(
+    z.object({
+      idVariante: z.coerce.number().int().positive(),
+      cantidad: z.number().int().positive(),
+      cargoExtra: z.number().nonnegative().default(0),
+      observacionPersonalizada: z.string().min(1).default("Sin observacion")
+    })
+  ).min(1).optional(),
   direccionEntrega: z.object({
     direccion: z.string().min(1),
     comuna: z.string().min(1),
@@ -72,4 +93,5 @@ export type VariantePedido = {
   nombreVariante: string;
   precio: unknown;
   stockActual: number;
+  stockMinimo: number;
 };

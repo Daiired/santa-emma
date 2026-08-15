@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../utils/app-error";
 import { getPaymentStatus } from "../../utils/order-summary";
+import { resolverAlertasPagoSiCorresponde } from "../alerta/service";
 import type { createPaymentSchema } from "./domain";
 import type { z } from "zod";
 
@@ -95,6 +96,13 @@ export async function crearPagoPedidoService(
         montoPagado: nuevoMontoPagado
       }
     });
+
+    await resolverAlertasPagoSiCorresponde(
+      tx,
+      idPedido,
+      Number(pedido.subtotal),
+      nuevoMontoPagado
+    );
 
     return {
       pago,

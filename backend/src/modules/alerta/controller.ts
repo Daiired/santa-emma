@@ -9,6 +9,7 @@ import {
   generateOperationalAlerts,
   listarAlertasActivasService,
   listarAlertasService,
+  marcarAlertaActivaService,
   marcarAlertaRevisadaService,
   resolverAlertaService
 } from "./service";
@@ -47,6 +48,12 @@ export async function reviewAlert(request: Request, response: Response) {
   response.json(alerta);
 }
 
+export async function unreviewAlert(request: Request, response: Response) {
+  const { alertId } = alertParamsSchema.parse(request.params);
+  const alerta = await marcarAlertaActivaService(alertId);
+
+  response.json(alerta);
+}
 export async function resolveAlert(request: Request, response: Response) {
   const { alertId } = alertParamsSchema.parse(request.params);
   const alerta = await resolverAlertaService(alertId);

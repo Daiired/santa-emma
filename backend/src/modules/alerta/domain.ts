@@ -7,8 +7,7 @@ export const alertParamsSchema = z.object({
 export const listAlertsQuerySchema = z.object({
   status: z.string().optional(),
   type: z.string().optional(),
-  date: z.string().optional(),
-  severity: z.string().optional()
+  date: z.string().optional()
 });
 
 export const generateAlertsSchema = z.object({
