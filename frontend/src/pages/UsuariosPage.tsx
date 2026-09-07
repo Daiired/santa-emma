@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   createUser,
   listUsers,
+  resetUserPassword,
   toggleUserStatus,
   updateUser
 } from "../api/users.api";
@@ -28,6 +29,11 @@ type UserFilters = {
   lastAccess: string;
 };
 
+type PasswordForm = {
+  nuevaContrasena: string;
+  repetirContrasena: string;
+};
+
 const emptyUserForm: UserForm = {
   contrasena: "",
   correo: "",
@@ -42,6 +48,11 @@ const emptyFilters: UserFilters = {
   role: "",
   search: "",
   status: ""
+};
+
+const emptyPasswordForm: PasswordForm = {
+  nuevaContrasena: "",
+  repetirContrasena: ""
 };
 
 function isActiveStatus(status: string): boolean {
@@ -59,6 +70,7 @@ function getStatusBadge(status: string) {
 export function UsersPage() {
   const [users, setUsers] = useState<InternalUser[]>([]);
   const [form, setForm] = useState<UserForm>(emptyUserForm);
+  const [passwordForm, setPasswordForm] = useState<PasswordForm>(emptyPasswordForm);
   const [filters, setFilters] = useState<UserFilters>(emptyFilters);
   const [appliedFilters, setAppliedFilters] = useState<UserFilters>(emptyFilters);
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
@@ -66,6 +78,7 @@ export function UsersPage() {
   const [success, setSuccess] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
 
   const roleOptions = useMemo(
     () =>
@@ -132,6 +145,7 @@ export function UsersPage() {
 
   function startNewUser() {
     setForm(emptyUserForm);
+    setPasswordForm(emptyPasswordForm);
     setSelectedUserId(null);
     setError("");
     setSuccess("");
@@ -147,6 +161,7 @@ export function UsersPage() {
       idUsuario: user.idUsuario,
       nombre: user.nombre
     });
+    setPasswordForm(emptyPasswordForm);
     setError("");
     setSuccess("");
   }
@@ -204,6 +219,43 @@ export function UsersPage() {
   async function handleToggleUser(userId: number) {
     await toggleUserStatus(userId);
     await loadUsers();
+  }
+
+  async function handleResetPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+
+    if (!form.idUsuario) {
+      setError("Selecciona un usuario para restablecer la contrasena.");
+      return;
+    }
+
+    if (passwordForm.nuevaContrasena.length < 6) {
+      setError("La nueva contrasena debe tener al menos 6 caracteres.");
+      return;
+    }
+
+    if (passwordForm.nuevaContrasena !== passwordForm.repetirContrasena) {
+      setError("Las contrasenas ingresadas no coinciden.");
+      return;
+    }
+
+    setIsResettingPassword(true);
+
+    try {
+      await resetUserPassword(form.idUsuario, passwordForm.nuevaContrasena);
+      setPasswordForm(emptyPasswordForm);
+      setSuccess("Contrasena restablecida correctamente.");
+    } catch (resetError) {
+      setError(
+        resetError instanceof Error
+          ? resetError.message
+          : "No se pudo restablecer la contrasena"
+      );
+    } finally {
+      setIsResettingPassword(false);
+    }
   }
 
   return (
@@ -489,6 +541,44 @@ export function UsersPage() {
               </Button>
             </div>
           </form>
+
+          {form.idUsuario ? (
+            <form className="password-reset-panel" onSubmit={handleResetPassword}>
+              <div>
+                <h3>Restablecer contrasena</h3>
+                <p>Define una nueva contrasena temporal para el usuario seleccionado.</p>
+              </div>
+              <Input
+                label="Nueva contrasena temporal"
+                name="nuevaContrasena"
+                onChange={(event) =>
+                  setPasswordForm((current) => ({
+                    ...current,
+                    nuevaContrasena: event.target.value
+                  }))
+                }
+                placeholder="Minimo 6 caracteres"
+                type="password"
+                value={passwordForm.nuevaContrasena}
+              />
+              <Input
+                label="Repetir nueva contrasena"
+                name="repetirContrasena"
+                onChange={(event) =>
+                  setPasswordForm((current) => ({
+                    ...current,
+                    repetirContrasena: event.target.value
+                  }))
+                }
+                placeholder="Repite la contrasena"
+                type="password"
+                value={passwordForm.repetirContrasena}
+              />
+              <Button disabled={isResettingPassword} type="submit" variant="secondary">
+                {isResettingPassword ? "Actualizando..." : "Cambiar contrasena"}
+              </Button>
+            </form>
+          ) : null}
         </Card>
       </section>
 
