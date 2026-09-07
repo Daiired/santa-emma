@@ -50,11 +50,23 @@ function formatPaymentMethod(method: string): string {
   return method.charAt(0).toUpperCase() + method.slice(1);
 }
 
+const chileInputFormatter = new Intl.DateTimeFormat("en-CA", {
+  day: "2-digit",
+  hour: "2-digit",
+  hour12: false,
+  hourCycle: "h23",
+  minute: "2-digit",
+  month: "2-digit",
+  timeZone: "America/Santiago",
+  year: "numeric"
+});
+
 function toInputDateTime(value: Date | string): string {
   const date = typeof value === "string" ? new Date(value) : value;
-  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  const parts = chileInputFormatter.formatToParts(date);
+  const values = new Map(parts.map((part) => [part.type, part.value]));
 
-  return localDate.toISOString().slice(0, 16);
+  return `${values.get("year")}-${values.get("month")}-${values.get("day")}T${values.get("hour")}:${values.get("minute")}`;
 }
 
 function getInitialOrderDate(): string {
@@ -69,7 +81,7 @@ function getInitialDeliveryDate(): string {
 }
 
 function toApiDateTime(value: string): string {
-  return new Date(value).toISOString();
+  return value;
 }
 
 function getItemSubtotal(item: OrderItemDraft): number {
@@ -107,6 +119,7 @@ export function NewOrderPage() {
   const [fechaPedido, setFechaPedido] = useState(getInitialOrderDate());
   const [fechaEntrega, setFechaEntrega] = useState(getInitialDeliveryDate());
   const [observacionGeneral, setObservacionGeneral] = useState("Sin observacion");
+  const [deliveryCharge, setDeliveryCharge] = useState<number | "">("");
   const [deliveryForm, setDeliveryForm] = useState<DeliveryForm>({
     comuna: "",
     direccion: "",
@@ -179,6 +192,7 @@ export function NewOrderPage() {
         setFechaEntrega(toInputDateTime(order.fechaEntrega));
         setObservacionGeneral(order.observacionGeneral || "Sin observacion");
         setCurrentPaidAmount(Number(order.montoPagado));
+        setDeliveryCharge(Number(order.costoDelivery ?? 0));
         setInitialPayments([]);
         setItems(
           order.detallesPedido.map((detail) => ({
@@ -240,10 +254,12 @@ export function NewOrderPage() {
     [activeVariants, selectedVariantId]
   );
 
-  const totalAmount = items.reduce(
+  const productsAmount = items.reduce(
     (total, item) => total + getItemSubtotal(item),
     0
   );
+  const deliveryChargeAmount = tipoPedido === "delivery" ? getNumberValue(deliveryCharge) : 0;
+  const totalAmount = productsAmount + deliveryChargeAmount;
 
   const totalProducts = items.reduce(
     (total, item) => total + getNumberValue(item.cantidad),
@@ -303,7 +319,7 @@ export function NewOrderPage() {
       ? selectedVariant.stockActual
       : selectedVariant.stockActual - existingQuantity;
 
-    if (availableQuantity < parsedQuantity) {
+    if (selectedVariant.controlaStock && availableQuantity < parsedQuantity) {
       const shortage = parsedQuantity - availableQuantity;
       setStockWarning(
         `Stock insuficiente para ${selectedVariant.nombreVariante}. Disponible: ${Math.max(0, availableQuantity)}. ` +
@@ -506,6 +522,7 @@ export function NewOrderPage() {
             observacion: customerForm.observacion || "Sin observacion",
             telefono: customerForm.telefono.trim()
           },
+          costoDelivery: deliveryChargeAmount,
           detallesPedido,
           direccionEntrega,
           estadoPedido,
@@ -522,6 +539,7 @@ export function NewOrderPage() {
       }
 
       const order = await createOrder({
+        costoDelivery: deliveryChargeAmount,
         detallesPedido,
         direccionEntrega,
         estadoPedido: "pendiente",
@@ -656,7 +674,13 @@ export function NewOrderPage() {
             <label className="field">
               <span>Tipo de pedido</span>
               <select
-                onChange={(event) => setTipoPedido(event.target.value as OrderType)}
+                onChange={(event) => {
+                  const nextType = event.target.value as OrderType;
+                  setTipoPedido(nextType);
+                  if (nextType !== "delivery") {
+                    setDeliveryCharge("");
+                  }
+                }}
                 value={tipoPedido}
               >
                 <option value="retiro">Retiro</option>
@@ -691,6 +715,7 @@ export function NewOrderPage() {
                 <option value="cancelado">Cancelado</option>
               </select>
             </label>
+
             <label className="field form-grid__wide">
               <span>Observacion general</span>
               <textarea
@@ -756,8 +781,7 @@ export function NewOrderPage() {
               <option value="">Seleccionar</option>
               {activeVariants.map((variant) => (
                 <option key={variant.idVariante} value={variant.idVariante}>
-                  {variant.nombreVariante} | {formatCurrency(variant.precio)} |
-                  Stock {variant.stockActual}
+                  {variant.nombreVariante} | {formatCurrency(variant.precio)} | {variant.controlaStock ? `Stock ${variant.stockActual}` : "Sin control de stock"}
                 </option>
               ))}
             </select>
@@ -880,6 +904,14 @@ export function NewOrderPage() {
             <h2>Direccion de entrega</h2>
             <div className="form-grid form-grid--two">
               <Input
+                label="Cobro delivery"
+                min={0}
+                name="deliveryCharge"
+                onChange={(event) => setDeliveryCharge(parseNumberInput(event.target.value))}
+                type="number"
+                value={deliveryCharge}
+              />
+              <Input
                 label="Direccion"
                 name="direccion"
                 onChange={(event) =>
@@ -926,6 +958,16 @@ export function NewOrderPage() {
             <div>
               <span>Total productos</span>
               <strong>{totalProducts}</strong>
+            </div>
+            {tipoPedido === "delivery" ? (
+              <div>
+                <span>Cobro delivery</span>
+                <strong>{formatCurrency(deliveryChargeAmount)}</strong>
+              </div>
+            ) : null}
+            <div>
+              <span>Subtotal productos</span>
+              <strong>{formatCurrency(productsAmount)}</strong>
             </div>
             <div>
               <span>Total pedido</span>
@@ -1029,3 +1071,13 @@ export function NewOrderPage() {
     </form>
   );
 }
+
+
+
+
+
+
+
+
+
+

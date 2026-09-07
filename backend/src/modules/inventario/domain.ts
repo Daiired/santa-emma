@@ -9,3 +9,7 @@ export const createInventoryMovementSchema = z.object({
   cantidad: z.number().int().positive(),
   nota: z.string().min(1).default("Sin nota")
 });
+
+export const variantInventoryParamsSchema = z.object({
+  variantId: z.coerce.number().int().positive()
+});

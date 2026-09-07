@@ -4,6 +4,7 @@ import type { z } from "zod";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../utils/app-error";
+import { chileLocalDateTimeToUtc, getChileDayRange } from "../../utils/chile-date";
 import { getPaymentStatus } from "../../utils/order-summary";
 import { buildPaginatedResponse, getPagination } from "../../utils/pagination";
 import { ALERT_TYPE } from "../alerta/domain";
@@ -25,9 +26,7 @@ type ListarPedidosQuery = z.infer<typeof listOrdersQuerySchema>;
 type ActualizarPedidoPayload = z.infer<typeof updateOrderSchema>;
 type ActualizarEstadoPedidoPayload = z.infer<typeof updateOrderStatusSchema>;
 
-function agregarResumenPago<T extends { subtotal: unknown; montoPagado: unknown }>(
-  pedido: T
-) {
+function agregarResumenPago<T extends { subtotal: unknown; montoPagado: unknown }>(pedido: T) {
   const subtotal = Number(pedido.subtotal);
   const montoPagado = Number(pedido.montoPagado);
 
@@ -36,6 +35,36 @@ function agregarResumenPago<T extends { subtotal: unknown; montoPagado: unknown 
     estadoPago: getPaymentStatus(subtotal, montoPagado),
     saldoPendiente: subtotal - montoPagado
   };
+}
+
+function normalizarTexto(valor = "") {
+  return valor
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function esEmpanadaFrita(variante: {
+  nombreVariante?: string;
+  producto?: {
+    nombreProducto?: string;
+  };
+}) {
+  const nombreProducto = normalizarTexto(variante.producto?.nombreProducto);
+  const nombreVariante = normalizarTexto(variante.nombreVariante);
+
+  return nombreProducto.includes("empanada frita") || nombreVariante.includes("empanada frita");
+}
+
+function debeControlarStock(variante?: {
+  controlaStock: boolean;
+  nombreVariante?: string;
+  producto?: {
+    nombreProducto?: string;
+  };
+} | null) {
+  return Boolean(variante?.controlaStock) && !esEmpanadaFrita(variante ?? {});
 }
 
 async function obtenerPedidoPorIdOError(idPedido: number) {
@@ -75,14 +104,7 @@ async function obtenerPedidoPorIdOError(idPedido: number) {
 
 function construirRangoFecha(date?: string, from?: string, to?: string) {
   if (date) {
-    const selectedDate = /^\d{4}-\d{2}-\d{2}$/.test(date)
-      ? new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)))
-      : new Date(date);
-    const start = new Date(selectedDate);
-    start.setHours(0, 0, 0, 0);
-
-    const end = new Date(selectedDate);
-    end.setHours(23, 59, 59, 999);
+    const { start, end } = getChileDayRange(date);
 
     return {
       gte: start,
@@ -95,9 +117,13 @@ function construirRangoFecha(date?: string, from?: string, to?: string) {
   }
 
   return {
-    gte: from ? new Date(from) : undefined,
-    lte: to ? new Date(to) : undefined
+    gte: from ? chileLocalDateTimeToUtc(from) : undefined,
+    lte: to ? chileLocalDateTimeToUtc(to) : undefined
   };
+}
+
+function getCostoDelivery(tipoPedido: string, costoDelivery?: number) {
+  return tipoPedido === "delivery" ? costoDelivery ?? 0 : 0;
 }
 
 export async function listarPedidosService(
@@ -169,12 +195,7 @@ export async function listarPedidosService(
 }
 
 export async function listarPedidosDelDiaService() {
-  const today = new Date();
-  const start = new Date(today);
-  start.setHours(0, 0, 0, 0);
-
-  const end = new Date(today);
-  end.setHours(23, 59, 59, 999);
+  const { start, end } = getChileDayRange();
 
   const pedidos = await prisma.pedido.findMany({
     where: {
@@ -257,7 +278,14 @@ export async function crearPedidoService(
       idVariante: true,
       nombreVariante: true,
       precio: true,
-      stockActual: true
+      stockActual: true,
+      stockMinimo: true,
+      controlaStock: true,
+      producto: {
+        select: {
+          nombreProducto: true
+        }
+      }
     }
   })) as unknown as VariantePedido[];
 
@@ -276,7 +304,6 @@ export async function crearPedidoService(
       throw new AppError("Variante no encontrada", 404);
     }
 
-
     const precioUnitario = Number(variante.precio);
     const subtotal = precioUnitario * detalle.cantidad + detalle.cargoExtra;
 
@@ -290,17 +317,19 @@ export async function crearPedidoService(
     };
   });
 
-  const subtotal = detallesParaCrear.reduce(
+  const subtotalProductos = detallesParaCrear.reduce(
     (total: number, detalle) => total + Number(detalle.subtotal),
     0
   );
+  const costoDelivery = getCostoDelivery(payload.tipoPedido, payload.costoDelivery);
+  const subtotal = subtotalProductos + costoDelivery;
 
   const montoPagado = payload.pagos.reduce(
     (total: number, pago) => total + pago.monto,
     0
   );
 
-  const fechaPedido = payload.fechaPedido ? new Date(payload.fechaPedido) : new Date();
+  const fechaPedido = payload.fechaPedido ? chileLocalDateTimeToUtc(payload.fechaPedido) : new Date();
 
   const pedido = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const pedidoCreado = await tx.pedido.create({
@@ -308,10 +337,11 @@ export async function crearPedidoService(
         idCliente: payload.idCliente,
         idUsuario,
         fechaPedido,
-        fechaEntrega: new Date(payload.fechaEntrega),
+        fechaEntrega: chileLocalDateTimeToUtc(payload.fechaEntrega),
         tipoPedido: payload.tipoPedido,
         estadoPedido: payload.estadoPedido,
         subtotal,
+        costoDelivery,
         montoPagado,
         observacionGeneral: payload.observacionGeneral,
         detallesPedido: {
@@ -319,7 +349,7 @@ export async function crearPedidoService(
         },
         pagos: {
           create: payload.pagos.map((pago) => ({
-            fechaPago: pago.fechaPago ? new Date(pago.fechaPago) : new Date(),
+            fechaPago: pago.fechaPago ? chileLocalDateTimeToUtc(pago.fechaPago) : new Date(),
             monto: pago.monto,
             metodoPago: pago.metodoPago,
             observacion: pago.observacion
@@ -341,6 +371,12 @@ export async function crearPedidoService(
     });
 
     for (const detalle of detallesParaCrear) {
+      const variante = variantesPorId.get(detalle.idVariante);
+
+      if (!debeControlarStock(variante)) {
+        continue;
+      }
+
       const varianteActualizada = await tx.varianteProducto.update({
         where: {
           idVariante: detalle.idVariante
@@ -376,11 +412,7 @@ export async function crearPedidoService(
     return pedidoCreado;
   });
 
-  return {
-    ...pedido,
-    estadoPago: getPaymentStatus(subtotal, montoPagado),
-    saldoPendiente: subtotal - montoPagado
-  };
+  return agregarResumenPago(pedido);
 }
 
 export async function actualizarPedidoService(
@@ -418,7 +450,10 @@ export async function actualizarPedidoService(
     observacionPersonalizada: string;
   }>;
   const diferenciasPorVariante = new Map<number, number>();
-  let subtotal = Number(pedidoActual.subtotal);
+  const costoDelivery = tipoPedido === "delivery"
+    ? payload.costoDelivery ?? Number(pedidoActual.costoDelivery)
+    : 0;
+  let subtotal = Number(pedidoActual.subtotal) - Number(pedidoActual.costoDelivery) + costoDelivery;
 
   if (detallesPayload) {
     const variantes = (await prisma.varianteProducto.findMany({
@@ -432,7 +467,14 @@ export async function actualizarPedidoService(
         idVariante: true,
         nombreVariante: true,
         precio: true,
-        stockActual: true
+        stockActual: true,
+        stockMinimo: true,
+        controlaStock: true,
+        producto: {
+          select: {
+            nombreProducto: true
+          }
+        }
       }
     })) as unknown as VariantePedido[];
 
@@ -487,17 +529,24 @@ export async function actualizarPedidoService(
       const cantidadAnterior = cantidadesAnteriores.get(idVariante) ?? 0;
       const cantidadNueva = cantidadesNuevas.get(idVariante) ?? 0;
       const diferencia = cantidadNueva - cantidadAnterior;
+      const varianteNueva = variantesPorId.get(idVariante);
+      const detalleAnterior = pedidoActual.detallesPedido.find(
+        (detalle) => detalle.idVariante === idVariante
+      );
+      const controlaStock = varianteNueva
+        ? debeControlarStock(varianteNueva)
+        : debeControlarStock(detalleAnterior?.varianteProducto);
 
-      if (diferencia !== 0) {
+      if (diferencia !== 0 && controlaStock) {
         diferenciasPorVariante.set(idVariante, diferencia);
       }
     }
 
-
-    subtotal = detallesParaCrear.reduce(
+    const subtotalProductos = detallesParaCrear.reduce(
       (total: number, detalle) => total + Number(detalle.subtotal),
       0
     );
+    subtotal = subtotalProductos + costoDelivery;
   }
 
   const pedido = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
@@ -581,13 +630,13 @@ export async function actualizarPedidoService(
       },
       data: {
         idCliente,
-        fechaPedido: payload.fechaPedido ? new Date(payload.fechaPedido) : undefined,
-        fechaEntrega: payload.fechaEntrega ? new Date(payload.fechaEntrega) : undefined,
+        fechaPedido: payload.fechaPedido ? chileLocalDateTimeToUtc(payload.fechaPedido) : undefined,
+        fechaEntrega: payload.fechaEntrega ? chileLocalDateTimeToUtc(payload.fechaEntrega) : undefined,
         tipoPedido: payload.tipoPedido,
         estadoPedido: payload.estadoPedido,
         subtotal,
+        costoDelivery,
         observacionGeneral: payload.observacionGeneral,
-
         direccionEntrega: tipoPedido === "delivery" && payload.direccionEntrega
           ? {
               upsert: {
@@ -716,6 +765,10 @@ export async function cancelarPedidoService(idPedido: number) {
     });
 
     for (const detalle of pedidoActual.detallesPedido) {
+      if (!debeControlarStock(detalle.varianteProducto)) {
+        continue;
+      }
+
       const varianteActualizada = await tx.varianteProducto.update({
         where: {
           idVariante: detalle.idVariante

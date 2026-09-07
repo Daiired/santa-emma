@@ -3,10 +3,11 @@ import { z } from "zod";
 export const createOrderSchema = z.object({
   idCliente: z.coerce.number().int().positive(),
   idUsuario: z.coerce.number().int().positive().optional(),
-  fechaPedido: z.string().datetime().optional(),
-  fechaEntrega: z.string().datetime(),
+  fechaPedido: z.string().min(1).optional(),
+  fechaEntrega: z.string().min(1),
   tipoPedido: z.enum(["retiro", "local", "delivery"]),
   estadoPedido: z.string().min(1).default("pendiente"),
+  costoDelivery: z.number().nonnegative().default(0),
   observacionGeneral: z.string().min(1).default("Sin observacion"),
   detallesPedido: z.array(
     z.object({
@@ -18,7 +19,7 @@ export const createOrderSchema = z.object({
   ).min(1),
   pagos: z.array(
     z.object({
-      fechaPago: z.string().datetime().optional(),
+      fechaPago: z.string().min(1).optional(),
       monto: z.number().positive(),
       metodoPago: z.string().min(1),
       observacion: z.string().min(1).default("Sin observacion")
@@ -52,8 +53,8 @@ export const updateOrderSchema = z.object({
     telefono: z.string().min(1),
     observacion: z.string().min(1).default("Sin observacion")
   }).optional(),
-  fechaPedido: z.string().datetime().optional(),
-  fechaEntrega: z.string().datetime().optional(),
+  fechaPedido: z.string().min(1).optional(),
+  fechaEntrega: z.string().min(1).optional(),
   tipoPedido: z.enum(["retiro", "local", "delivery"]).optional(),
   estadoPedido: z.enum([
     "pendiente",
@@ -62,6 +63,7 @@ export const updateOrderSchema = z.object({
     "entregado",
     "cancelado"
   ]).optional(),
+  costoDelivery: z.number().nonnegative().optional(),
   observacionGeneral: z.string().min(1).optional(),
   detallesPedido: z.array(
     z.object({
@@ -94,4 +96,8 @@ export type VariantePedido = {
   precio: unknown;
   stockActual: number;
   stockMinimo: number;
+  controlaStock: boolean;
+  producto?: {
+    nombreProducto: string;
+  };
 };

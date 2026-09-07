@@ -38,6 +38,7 @@ type ProductForm = {
   precio: number | "";
   stockActual: number | "";
   stockMinimo: number | "";
+  controlaStock: boolean;
 };
 
 type VariantForm = {
@@ -47,6 +48,7 @@ type VariantForm = {
   precio: number | "";
   stockActual: number | "";
   stockMinimo: number | "";
+  controlaStock: boolean;
 };
 
 type ProductFilters = {
@@ -73,7 +75,8 @@ const emptyProductForm: ProductForm = {
   permitePersonalizacion: false,
   precio: "",
   stockActual: "",
-  stockMinimo: ""
+  stockMinimo: "",
+  controlaStock: true
 };
 
 const emptyVariantForm: VariantForm = {
@@ -82,7 +85,8 @@ const emptyVariantForm: VariantForm = {
   nombreVariante: "",
   precio: "",
   stockActual: "",
-  stockMinimo: ""
+  stockMinimo: "",
+  controlaStock: true
 };
 
 const emptyProductFilters: ProductFilters = {
@@ -270,8 +274,8 @@ export function ProductsPage() {
       !productForm.idProducto &&
       (!productForm.nombreVariante.trim() ||
         productForm.precio === "" ||
-        productForm.stockActual === "" ||
-        productForm.stockMinimo === "")
+        (productForm.controlaStock &&
+          (productForm.stockActual === "" || productForm.stockMinimo === "")))
     ) {
       setError("Para crear un producto debes agregar su variante inicial.");
       return;
@@ -297,8 +301,9 @@ export function ProductsPage() {
             {
               nombreVariante: productForm.nombreVariante,
               precio: getNumberValue(productForm.precio),
-              stockActual: getNumberValue(productForm.stockActual),
-              stockMinimo: getNumberValue(productForm.stockMinimo)
+              stockActual: productForm.controlaStock ? getNumberValue(productForm.stockActual) : 0,
+              stockMinimo: productForm.controlaStock ? getNumberValue(productForm.stockMinimo) : 0,
+              controlaStock: productForm.controlaStock
             }
           ]
         });
@@ -327,8 +332,8 @@ export function ProductsPage() {
       !variantForm.idProducto ||
       !variantForm.nombreVariante.trim() ||
       variantForm.precio === "" ||
-      variantForm.stockActual === "" ||
-      variantForm.stockMinimo === ""
+      (variantForm.controlaStock &&
+        (variantForm.stockActual === "" || variantForm.stockMinimo === ""))
     ) {
       setError("Completa producto, nombre, precio y stock de la variante.");
       return;
@@ -340,8 +345,9 @@ export function ProductsPage() {
       const payload = {
         nombreVariante: variantForm.nombreVariante,
         precio: getNumberValue(variantForm.precio),
-        stockActual: getNumberValue(variantForm.stockActual),
-        stockMinimo: getNumberValue(variantForm.stockMinimo)
+        stockActual: variantForm.controlaStock ? getNumberValue(variantForm.stockActual) : 0,
+        stockMinimo: variantForm.controlaStock ? getNumberValue(variantForm.stockMinimo) : 0,
+        controlaStock: variantForm.controlaStock
       };
 
       if (variantForm.idVariante) {
@@ -400,7 +406,8 @@ export function ProductsPage() {
       permitePersonalizacion: product.permitePersonalizacion,
       precio: "",
       stockActual: "",
-      stockMinimo: ""
+      stockMinimo: "",
+      controlaStock: true
     });
   }
 
@@ -412,7 +419,8 @@ export function ProductsPage() {
       nombreVariante: variant.nombreVariante,
       precio: Number(variant.precio),
       stockActual: variant.stockActual,
-      stockMinimo: variant.stockMinimo
+      stockMinimo: variant.stockMinimo,
+      controlaStock: variant.controlaStock
     });
   }
 
@@ -611,7 +619,7 @@ export function ProductsPage() {
                       <td>{product.nombreProducto}</td>
                       <td>{variant.nombreVariante}</td>
                       <td>{formatCurrency(variant.precio)}</td>
-                      <td>{variant.stockActual}</td>
+                      <td>{variant.controlaStock ? variant.stockActual : "Sin control"}</td>
                       <td>{product.permitePersonalizacion ? "Si" : "No"}</td>
                       <td>{getStatusBadge(variant.estado)}</td>
                       <td>
@@ -777,6 +785,21 @@ export function ProductsPage() {
                     }
                     value={productForm.nombreVariante}
                   />
+                  <label className="checkbox-field">
+                    <input
+                      checked={productForm.controlaStock}
+                      onChange={(event) =>
+                        setProductForm((current) => ({
+                          ...current,
+                          controlaStock: event.target.checked,
+                          stockActual: event.target.checked ? current.stockActual : 0,
+                          stockMinimo: event.target.checked ? current.stockMinimo : 0
+                        }))
+                      }
+                      type="checkbox"
+                    />
+                    Controla stock
+                  </label>
                   <div className="form-grid form-grid--two">
                     <Input
                       label="Precio"
@@ -792,7 +815,8 @@ export function ProductsPage() {
                       value={productForm.precio}
                     />
                     <Input
-                      label="Stock minimo"
+                                            disabled={!productForm.controlaStock}
+label="Stock minimo"
                       min={0}
                       name="stockMinimoInicial"
                       onChange={(event) =>
@@ -805,7 +829,8 @@ export function ProductsPage() {
                       value={productForm.stockMinimo}
                     />
                     <Input
-                      label="Stock actual"
+                                            disabled={!productForm.controlaStock}
+label="Stock actual"
                       min={0}
                       name="stockActualInicial"
                       onChange={(event) =>
@@ -868,7 +893,21 @@ export function ProductsPage() {
                 }
                 value={variantForm.nombreVariante}
               />
-              <div className="form-grid form-grid--two">
+                                <label className="checkbox-field">
+                <input
+                  checked={variantForm.controlaStock}
+                  onChange={(event) =>
+                    setVariantForm((current) => ({
+                      ...current,
+                      controlaStock: event.target.checked,
+                      stockActual: event.target.checked ? current.stockActual : 0,
+                      stockMinimo: event.target.checked ? current.stockMinimo : 0
+                    }))
+                  }
+                  type="checkbox"
+                />
+                Controla stock
+              </label>              <div className="form-grid form-grid--two">
                 <Input
                   label="Precio"
                   min={0}
@@ -883,7 +922,8 @@ export function ProductsPage() {
                   value={variantForm.precio}
                 />
                 <Input
-                  label="Stock minimo"
+                                    disabled={!variantForm.controlaStock}
+label="Stock minimo"
                   min={0}
                   name="stockMinimo"
                   onChange={(event) =>
@@ -896,7 +936,8 @@ export function ProductsPage() {
                   value={variantForm.stockMinimo}
                 />
                 <Input
-                  label="Stock actual"
+                                    disabled={!variantForm.controlaStock}
+label="Stock actual"
                   min={0}
                   name="stockActual"
                   onChange={(event) =>
@@ -952,3 +993,11 @@ export function ProductsPage() {
     </div>
   );
 }
+
+
+
+
+
+
+
+

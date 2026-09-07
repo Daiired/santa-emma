@@ -43,7 +43,8 @@ export async function listarVariantesStockBajoService(requestQuery: Request["que
   const { page, limit, skip } = getPagination(requestQuery);
   const variantes = await prisma.varianteProducto.findMany({
     where: {
-      estado: "activo"
+      estado: "activo",
+      controlaStock: true
     },
     include: {
       producto: {
@@ -80,6 +81,10 @@ export async function crearMovimientoInventarioService(
 
   if (!variante) {
     throw new AppError("La variante indicada no existe", 404);
+  }
+
+  if (!variante.controlaStock) {
+    throw new AppError("La variante indicada no controla stock", 409);
   }
 
   const diferenciaStock =
@@ -141,5 +146,82 @@ export async function crearMovimientoInventarioService(
     }
 
     return movimiento;
+  });
+}
+
+export async function resetearStockVarianteService(idVariante: number) {
+  const variante = await prisma.varianteProducto.findUnique({
+    where: {
+      idVariante
+    },
+    include: {
+      producto: true
+    }
+  });
+
+  if (!variante) {
+    throw new AppError("La variante indicada no existe", 404);
+  }
+
+  if (!variante.controlaStock) {
+    throw new AppError("La variante indicada no controla stock", 409);
+  }
+
+  return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const stockAnterior = variante.stockActual;
+    const varianteActualizada = await tx.varianteProducto.update({
+      where: {
+        idVariante
+      },
+      data: {
+        stockActual: 0
+      },
+      include: {
+        producto: true
+      }
+    });
+
+    let movimiento = null;
+
+    if (stockAnterior !== 0) {
+      movimiento = await tx.movimientoStock.create({
+        data: {
+          idVariante,
+          fechaMovimiento: new Date(),
+          tipoMovimiento: "ajuste",
+          motivoMovimiento: "reseteo_variante",
+          cantidad: Math.abs(stockAnterior),
+          nota: `Reseteo de stock de ${variante.producto.nombreProducto} / ${variante.nombreVariante}`
+        },
+        include: {
+          varianteProducto: {
+            include: {
+              producto: true
+            }
+          },
+          pedidoReferencia: true
+        }
+      });
+    }
+
+    if (varianteActualizada.stockActual <= varianteActualizada.stockMinimo) {
+      await crearAlertaActivaSiNoExiste(tx, {
+        idVariante,
+        tipoAlerta: ALERT_TYPE.lowStock,
+        mensaje: `Stock bajo para ${varianteActualizada.nombreVariante}. Stock actual: ${varianteActualizada.stockActual}, minimo: ${varianteActualizada.stockMinimo}.`
+      });
+    } else {
+      await resolverAlertasStockSiCorresponde(
+        tx,
+        idVariante,
+        varianteActualizada.stockActual,
+        varianteActualizada.stockMinimo
+      );
+    }
+
+    return {
+      variante: varianteActualizada,
+      movimiento
+    };
   });
 }

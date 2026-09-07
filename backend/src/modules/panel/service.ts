@@ -1,28 +1,6 @@
 import { prisma } from "../../lib/prisma";
+import { addChileDays, getChileDateKey, getChileDayRange } from "../../utils/chile-date";
 import { getPaymentStatus } from "../../utils/order-summary";
-
-function getDateOnly(date: string | Date) {
-  const parsedDate = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)
-    ? new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)))
-    : typeof date === "string"
-      ? new Date(date)
-      : date;
-  const dateOnly = new Date(parsedDate);
-  dateOnly.setHours(0, 0, 0, 0);
-
-  return dateOnly;
-}
-
-function getEndOfDay(date: Date) {
-  const end = new Date(date);
-  end.setHours(23, 59, 59, 999);
-
-  return end;
-}
-
-function getDateKey(date: Date) {
-  return date.toISOString().slice(0, 10);
-}
 
 function toNumber(value: unknown) {
   return Number(value);
@@ -60,11 +38,11 @@ function mapOrderSummary<T extends {
 }
 
 export async function buildDashboardSummary(date: string | Date) {
-  const selectedDate = getDateOnly(date);
-  const endOfSelectedDate = getEndOfDay(selectedDate);
-  const upcomingLimit = new Date(selectedDate);
-  upcomingLimit.setDate(upcomingLimit.getDate() + 2);
-  upcomingLimit.setHours(23, 59, 59, 999);
+  const selectedRange = getChileDayRange(date);
+  const selectedDate = selectedRange.start;
+  const endOfSelectedDate = selectedRange.end;
+  const dateKey = selectedRange.dateKey;
+  const upcomingEnd = getChileDayRange(addChileDays(dateKey, 2)).end;
 
   const pedidosDelDia = await prisma.pedido.findMany({
     where: {
@@ -88,7 +66,7 @@ export async function buildDashboardSummary(date: string | Date) {
     where: {
       fechaEntrega: {
         gte: selectedDate,
-        lte: upcomingLimit
+        lte: upcomingEnd
       },
       estadoPedido: {
         notIn: ["entregado", "cancelado"]
@@ -123,7 +101,8 @@ export async function buildDashboardSummary(date: string | Date) {
 
   const variantes = await prisma.varianteProducto.findMany({
     where: {
-      estado: "activo"
+      estado: "activo",
+      controlaStock: true
     },
     include: {
       producto: {
@@ -195,7 +174,7 @@ export async function buildDashboardSummary(date: string | Date) {
   const totalPendiente = totalVentas - totalPagado;
 
   return {
-    date: getDateKey(selectedDate),
+    date: dateKey,
     ordersToday: pedidosDelDia.length,
     upcomingOrders: pedidosProximos.length,
     pendingPayments: pagosPendientes.length,

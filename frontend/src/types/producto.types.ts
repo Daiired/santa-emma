@@ -17,6 +17,7 @@ export type ProductVariant = {
   precio: string | number;
   stockActual: number;
   stockMinimo: number;
+  controlaStock: boolean;
   estado: string;
 };
 
@@ -36,6 +37,7 @@ export type VariantPayload = {
   precio: number;
   stockActual: number;
   stockMinimo: number;
+  controlaStock: boolean;
 };
 
 export type ProductPayload = {

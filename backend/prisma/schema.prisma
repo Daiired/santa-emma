@@ -64,6 +64,7 @@ model VarianteProducto {
   precio              Decimal             @db.Decimal(8, 2)
   stockActual         Int
   stockMinimo         Int
+  controlaStock       Boolean             @default(true)
   estado              String              @db.VarChar(20)
   producto            Producto            @relation(fields: [idProducto], references: [idProducto])
   detallesPedido      DetallePedido[]
@@ -84,6 +85,7 @@ model Pedido {
   tipoPedido         String            @db.VarChar(30)
   estadoPedido       String            @db.VarChar(30)
   subtotal           Decimal           @db.Decimal(8, 2)
+  costoDelivery      Decimal           @default(0) @db.Decimal(8, 2)
   montoPagado        Decimal           @db.Decimal(8, 2)
   observacionGeneral String            @db.VarChar(250)
   cliente            Cliente           @relation(fields: [idCliente], references: [idCliente])
@@ -203,3 +205,5 @@ model PrediccionDemanda {
 
   @@index([idVariante])
 }
+
+

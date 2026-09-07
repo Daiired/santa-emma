@@ -18,7 +18,8 @@ async function obtenerResumenPagoPedido(idPedido: number) {
         orderBy: {
           fechaPago: "desc"
         }
-      }
+      },
+      detallesPedido: true
     }
   });
 
@@ -26,7 +27,11 @@ async function obtenerResumenPagoPedido(idPedido: number) {
     throw new AppError("El pedido indicado no existe", 404);
   }
 
-  const subtotal = Number(pedido.subtotal);
+  const subtotalProductos = pedido.detallesPedido.reduce(
+    (total: number, detalle) => total + Number(detalle.subtotal),
+    0
+  );
+  const subtotal = subtotalProductos + Number(pedido.costoDelivery);
   const montoPagado = Number(pedido.montoPagado);
 
   return {
@@ -93,14 +98,15 @@ export async function crearPagoPedidoService(
         idPedido
       },
       data: {
-        montoPagado: nuevoMontoPagado
+        montoPagado: nuevoMontoPagado,
+        subtotal: summary.subtotal
       }
     });
 
     await resolverAlertasPagoSiCorresponde(
       tx,
       idPedido,
-      Number(pedido.subtotal),
+      summary.subtotal,
       nuevoMontoPagado
     );
 
@@ -111,7 +117,7 @@ export async function crearPagoPedidoService(
     };
   });
 
-  const subtotal = Number(result.pedido.subtotal);
+  const subtotal = summary.subtotal;
 
   return {
     pago: result.pago,
@@ -123,3 +129,12 @@ export async function crearPagoPedidoService(
     }
   };
 }
+
+
+
+
+
+
+
+
+

@@ -5,7 +5,8 @@ import { requireRole } from "../../middlewares/require-role";
 import {
   createInventoryMovement,
   listInventoryMovements,
-  listLowStockVariants
+  listLowStockVariants,
+  resetVariantStock
 } from "./controller";
 
 // Router del modulo de inventario.
@@ -21,3 +22,5 @@ inventoryRoutes.get("/movements", listInventoryMovements);
 inventoryRoutes.get("/low-stock", listLowStockVariants);
 // POST /inventory/movements
 inventoryRoutes.post("/movements", createInventoryMovement);
+// POST /inventory/variants/:variantId/reset-stock
+inventoryRoutes.post("/variants/:variantId/reset-stock", resetVariantStock);

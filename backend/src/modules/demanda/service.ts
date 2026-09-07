@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma";
+import { addChileDays, getChileDateKey, getChileDayRange, getChileWeekday } from "../../utils/chile-date";
 
 type ForecastItem = {
   idVariante: number;
@@ -15,26 +16,15 @@ type ForecastItem = {
 };
 
 function getDateOnly(date: string | Date) {
-  const parsedDate = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)
-    ? new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)))
-    : typeof date === "string"
-      ? new Date(date)
-      : date;
-  const dateOnly = new Date(parsedDate);
-  dateOnly.setHours(0, 0, 0, 0);
-
-  return dateOnly;
+  return getChileDayRange(date).start;
 }
 
 function getEndOfDay(date: Date) {
-  const end = new Date(date);
-  end.setHours(23, 59, 59, 999);
-
-  return end;
+  return getChileDayRange(date).end;
 }
 
 function getDateKey(date: Date) {
-  return date.toISOString().slice(0, 10);
+  return getChileDateKey(date);
 }
 
 function buildCriteria(
@@ -52,9 +42,8 @@ function buildCriteria(
 export async function recalculateDemandForecast(date: string, historyDays: number) {
   const targetDate = getDateOnly(date);
   const targetEnd = getEndOfDay(targetDate);
-  const targetWeekDay = targetDate.getDay();
-  const historyStart = new Date(targetDate);
-  historyStart.setDate(historyStart.getDate() - historyDays);
+  const targetWeekDay = getChileWeekday(targetDate);
+  const historyStart = getChileDayRange(addChileDays(getChileDateKey(targetDate), -historyDays)).start;
 
   const variantes = await prisma.varianteProducto.findMany({
     where: {
@@ -90,7 +79,7 @@ export async function recalculateDemandForecast(date: string, historyDays: numbe
     });
 
     const ventasMismoDiaSemana = ventasHistoricas.filter(
-      (detalle) => detalle.pedido.fechaEntrega.getDay() === targetWeekDay
+      (detalle) => getChileWeekday(detalle.pedido.fechaEntrega) === targetWeekDay
     );
 
     const fechasFuente = new Set(
@@ -244,3 +233,4 @@ export async function getDemandHistory(filters: {
     totalItems
   };
 }
+

@@ -3,27 +3,17 @@ import ExcelJS from "exceljs";
 
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../utils/app-error";
+import { getChileDayRange } from "../../utils/chile-date";
 import { REPORT_STATUS } from "./domain";
 
 type ExcelCellValue = string | number | Date | null;
 
 function getDateOnly(date: string | Date) {
-  const parsedDate = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)
-    ? new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)))
-    : typeof date === "string"
-      ? new Date(date)
-      : new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
-  const dateOnly = new Date(parsedDate);
-  dateOnly.setHours(0, 0, 0, 0);
-
-  return dateOnly;
+  return getChileDayRange(date).start;
 }
 
 function getEndOfDay(date: Date) {
-  const end = new Date(date);
-  end.setHours(23, 59, 59, 999);
-
-  return end;
+  return getChileDayRange(date).end;
 }
 
 function toNumber(value: unknown) {

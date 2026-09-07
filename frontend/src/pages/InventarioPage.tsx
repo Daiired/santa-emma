@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   createInventoryMovement,
   listInventoryMovements,
-  listLowStockVariants
+  listLowStockVariants,
+  resetVariantStock
 } from "../api/inventory.api";
 import { listProducts } from "../api/productos.api";
 import { Badge } from "../components/ui/Insignia";
@@ -103,6 +104,7 @@ export function StockPage() {
   const [success, setSuccess] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [resettingVariantId, setResettingVariantId] = useState<number | null>(null);
 
   const variants = useMemo<StockVariant[]>(
     () =>
@@ -115,11 +117,12 @@ export function StockPage() {
     [products]
   );
 
-  const totalStock = variants.reduce(
+  const stockControlledVariants = variants.filter((variant) => variant.controlaStock);
+  const totalStock = stockControlledVariants.reduce(
     (total, variant) => total + variant.stockActual,
     0
   );
-  const criticalVariants = variants.filter((variant) => variant.stockActual <= 0);
+  const criticalVariants = stockControlledVariants.filter((variant) => variant.stockActual <= 0);
   const categories = useMemo(
     () =>
       Array.from(
@@ -240,6 +243,39 @@ export function StockPage() {
     }
   }
 
+  async function handleResetVariant(variant: StockVariant) {
+    setError("");
+    setSuccess("");
+
+    if (!variant.controlaStock) {
+      setError("Esta variante no controla stock.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Seguro que quieres resetear el stock de ${variant.producto.nombreProducto} / ${variant.nombreVariante} a 0?`
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    setResettingVariantId(variant.idVariante);
+
+    try {
+      await resetVariantStock(variant.idVariante);
+      setSuccess("Stock de la variante reseteado correctamente.");
+      await loadStock();
+    } catch (resetError) {
+      setError(
+        resetError instanceof Error
+          ? resetError.message
+          : "No se pudo resetear el stock"
+      );
+    } finally {
+      setResettingVariantId(null);
+    }
+  }
   return (
     <div className="page-stack">
       <div className="page-heading">
@@ -324,6 +360,7 @@ export function StockPage() {
               <option value="normal">Normal</option>
               <option value="bajo">Bajo</option>
               <option value="critico">Critico</option>
+              <option value="sin control">Sin control</option>
             </select>
           </label>
           <Input
@@ -408,22 +445,36 @@ export function StockPage() {
                         </Badge>
                       </td>
                       <td>
-                        <button
-                          className="table-link"
-                          type="button"
-                          onClick={() =>
-                            setMovementForm((current) => ({
-                              ...current,
-                              idVariante: variant.idVariante,
-                              tipoMovimiento:
-                                variant.stockActual <= variant.stockMinimo
-                                  ? "entrada"
-                                  : current.tipoMovimiento
-                            }))
-                          }
-                        >
-                          Registrar movimiento
-                        </button>
+                        {variant.controlaStock ? (
+                          <div className="table-actions-inline">
+                            <button
+                              className="table-action-button"
+                              type="button"
+                              onClick={() =>
+                                setMovementForm((current) => ({
+                                  ...current,
+                                  idVariante: variant.idVariante,
+                                  tipoMovimiento:
+                                    variant.stockActual <= variant.stockMinimo
+                                      ? "entrada"
+                                      : current.tipoMovimiento
+                                }))
+                              }
+                            >
+                              Registrar movimiento
+                            </button>
+                            <button
+                              className="table-action-button table-action-button--muted"
+                              disabled={resettingVariantId === variant.idVariante}
+                              type="button"
+                              onClick={() => void handleResetVariant(variant)}
+                            >
+                              {resettingVariantId === variant.idVariante ? "Reseteando..." : "Resetear stock"}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="helper-text">Sin accion de stock</span>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -453,7 +504,7 @@ export function StockPage() {
                   value={movementForm.idVariante}
                 >
                   <option value="">Seleccionar</option>
-                  {variants.map((variant) => (
+                  {stockControlledVariants.map((variant) => (
                     <option key={variant.idVariante} value={variant.idVariante}>
                       {variant.producto.nombreProducto} / {variant.nombreVariante}
                     </option>
@@ -599,3 +650,7 @@ export function StockPage() {
     </div>
   );
 }
+
+
+
+

@@ -38,11 +38,17 @@ function getOrderTotalProducts(order: OrderDetail): number {
   );
 }
 
+function getOrderProductsSubtotal(order: OrderDetail): number {
+  return order.detallesPedido.reduce(
+    (total, detail) => total + Number(detail.subtotal),
+    0
+  );
+}
 export function OrderDetailPage() {
   const { orderId } = useParams();
   const parsedOrderId = Number(orderId);
   const [order, setOrder] = useState<OrderDetail | null>(null);
-  const [paymentAmount, setPaymentAmount] = useState(0);
+  const [paymentAmount, setPaymentAmount] = useState<number | "">("");
   const [paymentMethod, setPaymentMethod] = useState("efectivo");
   const [paymentObservation, setPaymentObservation] = useState("Abono inicial");
   const [error, setError] = useState("");
@@ -89,13 +95,18 @@ export function OrderDetailPage() {
       return;
     }
 
-    if (paymentAmount <= 0) {
+    const totalPedidoConDelivery = getOrderProductsSubtotal(order) + Number(order.costoDelivery ?? 0);
+    const saldoPendienteConDelivery = totalPedidoConDelivery - Number(order.montoPagado);
+
+    const parsedPaymentAmount = Number(paymentAmount);
+
+    if (!Number.isFinite(parsedPaymentAmount) || parsedPaymentAmount <= 0) {
       setError("El monto del pago debe ser mayor a cero.");
       return;
     }
 
-    if (paymentAmount > order.saldoPendiente) {
-      setError("El pago no puede superar el saldo pendiente.");
+    if (parsedPaymentAmount > saldoPendienteConDelivery) {
+      setError(`El pago no puede superar el saldo pendiente de ${formatCurrency(saldoPendienteConDelivery)}.`);
       return;
     }
 
@@ -104,11 +115,11 @@ export function OrderDetailPage() {
     try {
       await createOrderPayment(order.idPedido, {
         metodoPago: paymentMethod,
-        monto: paymentAmount,
+        monto: parsedPaymentAmount,
         observacion: paymentObservation || "Sin observacion"
       });
       await reloadOrder();
-      setPaymentAmount(0);
+      setPaymentAmount("");
       setPaymentObservation("Abono inicial");
       setSuccess("Pago registrado correctamente.");
     } catch (paymentError) {
@@ -167,6 +178,9 @@ export function OrderDetailPage() {
     );
   }
 
+
+  const totalPedidoConDelivery = getOrderProductsSubtotal(order) + Number(order.costoDelivery ?? 0);
+  const saldoPendienteConDelivery = totalPedidoConDelivery - Number(order.montoPagado);
   return (
     <div className="page-stack">
       <div className="page-heading">
@@ -281,7 +295,11 @@ export function OrderDetailPage() {
                 <tr>
                   <td colSpan={5}>
                     Total productos: {getOrderTotalProducts(order)} unidades |
-                    Total pedido: {formatCurrency(order.subtotal)}
+                    Subtotal productos: {formatCurrency(getOrderProductsSubtotal(order))} |
+                    {Number(order.costoDelivery) > 0 ? (
+                      <>Delivery: {formatCurrency(order.costoDelivery)} | </>
+                    ) : null}
+                    Total pedido: {formatCurrency(totalPedidoConDelivery)}
                   </td>
                 </tr>
               </tfoot>
@@ -294,9 +312,14 @@ export function OrderDetailPage() {
             <h2>Pagos del pedido</h2>
           </div>
           <div className="summary-grid summary-grid--payments">
-            <div className="payment-summary payment-summary--total">
+                        {Number(order.costoDelivery) > 0 ? (
+              <div className="payment-summary">
+                <span>Cobro delivery</span>
+                <strong>{formatCurrency(order.costoDelivery)}</strong>
+              </div>
+            ) : null}            <div className="payment-summary payment-summary--total">
               <span>Total pedido</span>
-              <strong>{formatCurrency(order.subtotal)}</strong>
+              <strong>{formatCurrency(totalPedidoConDelivery)}</strong>
             </div>
             <div className="payment-summary payment-summary--paid">
               <span>Monto pagado</span>
@@ -304,24 +327,28 @@ export function OrderDetailPage() {
             </div>
             <div className="payment-summary payment-summary--pending">
               <span>Saldo pendiente</span>
-              <strong>{formatCurrency(order.saldoPendiente)}</strong>
+              <strong>{formatCurrency(saldoPendienteConDelivery)}</strong>
             </div>
           </div>
 
           <form className="form-stack" onSubmit={handlePaymentSubmit}>
             <Input
-              disabled={order.saldoPendiente <= 0 || order.estadoPedido === "cancelado"}
+              disabled={saldoPendienteConDelivery <= 0 || order.estadoPedido === "cancelado"}
               label="Monto"
+              max={saldoPendienteConDelivery}
               min={1}
               name="paymentAmount"
-              onChange={(event) => setPaymentAmount(Number(event.target.value))}
+              onChange={(event) =>
+                setPaymentAmount(event.target.value === "" ? "" : Number(event.target.value))
+              }
+              placeholder={String(saldoPendienteConDelivery)}
               type="number"
               value={paymentAmount}
             />
             <label className="field">
               <span>Metodo de pago</span>
               <select
-                disabled={order.saldoPendiente <= 0 || order.estadoPedido === "cancelado"}
+                disabled={saldoPendienteConDelivery <= 0 || order.estadoPedido === "cancelado"}
                 onChange={(event) => setPaymentMethod(event.target.value)}
                 value={paymentMethod}
               >
@@ -333,7 +360,7 @@ export function OrderDetailPage() {
               </select>
             </label>
             <Input
-              disabled={order.saldoPendiente <= 0 || order.estadoPedido === "cancelado"}
+              disabled={saldoPendienteConDelivery <= 0 || order.estadoPedido === "cancelado"}
               label="Observacion"
               name="paymentObservation"
               onChange={(event) => setPaymentObservation(event.target.value)}
@@ -342,7 +369,7 @@ export function OrderDetailPage() {
             <Button
               disabled={
                 isSubmittingPayment ||
-                order.saldoPendiente <= 0 ||
+                saldoPendienteConDelivery <= 0 ||
                 order.estadoPedido === "cancelado"
               }
               type="submit"
@@ -413,3 +440,10 @@ export function OrderDetailPage() {
     </div>
   );
 }
+
+
+
+
+
+
+

@@ -30,3 +30,12 @@ export function createInventoryMovement(
     method: "POST"
   });
 }
+
+export function resetVariantStock(
+  variantId: number
+): Promise<{ variante: ProductVariant; movimiento: InventoryMovement | null }> {
+  return apiRequest<{ variante: ProductVariant; movimiento: InventoryMovement | null }>(
+    `/inventory/variants/${variantId}/reset-stock`,
+    { method: "POST" }
+  );
+}

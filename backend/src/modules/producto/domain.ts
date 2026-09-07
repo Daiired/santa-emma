@@ -12,6 +12,7 @@ export const createProductSchema = z.object({
       precio: z.number().nonnegative(),
       stockActual: z.number().int().nonnegative(),
       stockMinimo: z.number().int().nonnegative(),
+      controlaStock: z.boolean().default(true),
       estado: z.string().min(1).default("activo")
     })
   ).min(1)
@@ -47,6 +48,7 @@ export const createVariantSchema = z.object({
   precio: z.number().nonnegative(),
   stockActual: z.number().int().nonnegative(),
   stockMinimo: z.number().int().nonnegative(),
+  controlaStock: z.boolean().default(true),
   estado: z.string().min(1).default("activo")
 });
 

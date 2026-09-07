@@ -25,6 +25,7 @@ export type OrderListItem = {
   tipoPedido: OrderType;
   estadoPedido: OrderStatus;
   subtotal: string | number;
+  costoDelivery: string | number;
   montoPagado: string | number;
   observacionGeneral?: string | null;
   cliente: CustomerSummary;
@@ -44,6 +45,7 @@ export type OrderDetailItem = {
   varianteProducto: {
     idVariante: number;
     nombreVariante: string;
+    controlaStock?: boolean;
     producto: {
       idProducto: number;
       nombreProducto: string;
@@ -123,6 +125,7 @@ export type CreateOrderPayload = {
   tipoPedido: OrderType;
   estadoPedido: OrderStatus;
   observacionGeneral: string;
+  costoDelivery?: number;
   detallesPedido: CreateOrderItemPayload[];
   pagos: CreateOrderPaymentPayload[];
   direccionEntrega?: {
@@ -131,7 +134,6 @@ export type CreateOrderPayload = {
     referencia: string;
   };
 };
-
 
 export type UpdateOrderPayload = {
   idCliente: number;
@@ -145,6 +147,7 @@ export type UpdateOrderPayload = {
   tipoPedido: OrderType;
   estadoPedido: OrderStatus;
   observacionGeneral: string;
+  costoDelivery?: number;
   detallesPedido: CreateOrderItemPayload[];
   direccionEntrega?: {
     direccion: string;
@@ -152,6 +155,7 @@ export type UpdateOrderPayload = {
     referencia: string;
   };
 };
+
 export type UpdateOrderStatusPayload = {
   estadoPedido: OrderStatus;
 };
