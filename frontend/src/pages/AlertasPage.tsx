@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import {
@@ -14,16 +14,9 @@ import type { Alert, AlertsQuery } from "../types/alert.types";
 import type { PaginatedResponse } from "../types/api.types";
 import { formatDateTime } from "../utils/formatDate";
 
-function getTodayInputDate(): string {
-  const today = new Date();
-  const localDate = new Date(today.getTime() - today.getTimezoneOffset() * 60000);
-
-  return localDate.toISOString().slice(0, 10);
-}
-
 function getInitialQuery(): AlertsQuery {
   return {
-    date: getTodayInputDate(),
+    date: "",
     limit: 10,
     page: 1,
     status: "activa",
@@ -152,9 +145,17 @@ export function AlertsPage() {
     [alerts, selectedAlertId]
   );
 
-  function handleFilterSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setAppliedQuery({ ...query, page: 1 });
+  function updateFilter(field: "type" | "status" | "date", value: string) {
+    setQuery((currentQuery) => ({
+      ...currentQuery,
+      [field]: value,
+      page: 1
+    }));
+    setAppliedQuery((currentQuery) => ({
+      ...currentQuery,
+      [field]: value,
+      page: 1
+    }));
   }
 
   async function handleReview(alertId: number) {
@@ -223,16 +224,11 @@ export function AlertsPage() {
 
       <Card>
         <h2>Filtros de busqueda</h2>
-        <form className="filters-form filters-form--alerts" onSubmit={handleFilterSubmit}>
+        <div className="filters-form filters-form--alerts">
           <label className="field">
             <span>Tipo de alerta</span>
             <select
-              onChange={(event) =>
-                setQuery((current) => ({
-                  ...current,
-                  type: event.target.value
-                }))
-              }
+              onChange={(event) => updateFilter("type", event.target.value)}
               value={query.type}
             >
               <option value="">Todas</option>
@@ -245,12 +241,7 @@ export function AlertsPage() {
           <label className="field">
             <span>Estado</span>
             <select
-              onChange={(event) =>
-                setQuery((current) => ({
-                  ...current,
-                  status: event.target.value
-                }))
-              }
+              onChange={(event) => updateFilter("status", event.target.value)}
               value={query.status}
             >
               <option value="">Todos</option>
@@ -263,17 +254,11 @@ export function AlertsPage() {
           <Input
             label="Fecha creacion"
             name="date"
-            onChange={(event) =>
-              setQuery((current) => ({
-                ...current,
-                date: event.target.value
-              }))
-            }
+            onChange={(event) => updateFilter("date", event.target.value)}
             type="date"
             value={query.date}
           />
           <div className="filters-form__actions">
-            <Button type="submit">Filtrar</Button>
             <Button
               type="button"
               variant="secondary"
@@ -286,7 +271,7 @@ export function AlertsPage() {
               Limpiar
             </Button>
           </div>
-        </form>
+        </div>
       </Card>
 
       <section className="alerts-layout">

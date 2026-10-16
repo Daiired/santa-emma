@@ -72,7 +72,6 @@ export function UsersPage() {
   const [form, setForm] = useState<UserForm>(emptyUserForm);
   const [passwordForm, setPasswordForm] = useState<PasswordForm>(emptyPasswordForm);
   const [filters, setFilters] = useState<UserFilters>(emptyFilters);
-  const [appliedFilters, setAppliedFilters] = useState<UserFilters>(emptyFilters);
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -99,20 +98,20 @@ export function UsersPage() {
   const filteredUsers = useMemo(
     () =>
       users.filter((user) => {
-        const search = appliedFilters.search.trim().toLowerCase();
+        const search = filters.search.trim().toLowerCase();
         const matchesSearch =
           !search ||
           user.nombre.toLowerCase().includes(search) ||
           user.correo.toLowerCase().includes(search);
         const matchesRole =
-          !appliedFilters.role || user.rol.nombreRol === appliedFilters.role;
+          !filters.role || user.rol.nombreRol === filters.role;
         const matchesStatus =
-          !appliedFilters.status ||
-          user.estado.toLowerCase() === appliedFilters.status;
+          !filters.status || user.estado.toLowerCase() === filters.status;
+        const matchesLastAccess = !filters.lastAccess;
 
-        return matchesSearch && matchesRole && matchesStatus;
+        return matchesSearch && matchesRole && matchesStatus && matchesLastAccess;
       }),
-    [appliedFilters, users]
+    [filters, users]
   );
 
   const activeUsers = users.filter((user) => isActiveStatus(user.estado));
@@ -301,25 +300,7 @@ export function UsersPage() {
 
       <Card>
         <h2>Filtros de busqueda</h2>
-        <form
-          className="filters-form filters-form--users"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setAppliedFilters(filters);
-          }}
-        >
-          <Input
-            label="Buscar usuario"
-            name="search"
-            onChange={(event) =>
-              setFilters((current) => ({
-                ...current,
-                search: event.target.value
-              }))
-            }
-            placeholder="Nombre o correo"
-            value={filters.search}
-          />
+        <div className="filters-form filters-form--users">
           <label className="field">
             <span>Rol</span>
             <select
@@ -370,20 +351,28 @@ export function UsersPage() {
               <option value="30">Ultimos 30 dias</option>
             </select>
           </label>
+          <Input
+            label="Buscar usuario"
+            name="search"
+            onChange={(event) =>
+              setFilters((current) => ({
+                ...current,
+                search: event.target.value
+              }))
+            }
+            placeholder="Nombre o correo"
+            value={filters.search}
+          />
           <div className="filters-form__actions">
-            <Button type="submit">Filtrar</Button>
             <Button
               type="button"
               variant="secondary"
-              onClick={() => {
-                setFilters(emptyFilters);
-                setAppliedFilters(emptyFilters);
-              }}
+              onClick={() => setFilters(emptyFilters)}
             >
               Limpiar
             </Button>
           </div>
-        </form>
+        </div>
       </Card>
 
       <section className="users-grid">
@@ -424,14 +413,18 @@ export function UsersPage() {
                       <td>
                         <div className="table-actions">
                           <button
-                            className="table-link"
+                            className="table-action-button"
                             type="button"
                             onClick={() => editUser(user)}
                           >
                             Editar
                           </button>
                           <button
-                            className="table-link"
+                            className={`table-action-button ${
+                              isActiveStatus(user.estado)
+                                ? "table-action-button--danger"
+                                : "table-action-button--success"
+                            }`}
                             type="button"
                             onClick={() => void handleToggleUser(user.idUsuario)}
                           >

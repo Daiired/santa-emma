@@ -1,4 +1,5 @@
 import { prisma } from "../../lib/prisma";
+import { getChileDayRange } from "../../utils/chile-date";
 import type { closeDaySchema, PedidoResumen } from "./domain";
 import type { z } from "zod";
 
@@ -20,16 +21,11 @@ export function listarCierresService() {
 }
 
 export async function cerrarDiaService(payload: CerrarDiaPayload) {
-  const fecha = new Date(payload.fechaReporte);
-  const inicio = new Date(fecha);
-  inicio.setHours(0, 0, 0, 0);
-
-  const fin = new Date(fecha);
-  fin.setHours(23, 59, 59, 999);
+  const { start: inicio, end: fin } = getChileDayRange(payload.fechaReporte);
 
   const pedidos = (await prisma.pedido.findMany({
     where: {
-      fechaPedido: {
+      fechaEntrega: {
         gte: inicio,
         lte: fin
       },

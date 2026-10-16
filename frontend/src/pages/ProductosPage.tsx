@@ -60,6 +60,30 @@ type ProductFilters = {
 
 type MaintenanceMode = "category" | "product" | "variant";
 
+const catalogPageSize = 12;
+const spanishCollator = new Intl.Collator("es", {
+  numeric: true,
+  sensitivity: "base"
+});
+
+function isLunchCategory(categoryName: string): boolean {
+  return categoryName
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("es-CL")
+    .includes("almuerzo");
+}
+
+function compareCategories(first: Category, second: Category): number {
+  const lunchOrder = Number(!isLunchCategory(first.nombreCategoria)) -
+    Number(!isLunchCategory(second.nombreCategoria));
+
+  return lunchOrder || spanishCollator.compare(
+    first.nombreCategoria,
+    second.nombreCategoria
+  );
+}
+
 const emptyCategoryForm: CategoryForm = {
   descripcion: "",
   idCategoria: null,
@@ -124,16 +148,34 @@ export function ProductsPage() {
   const [productForm, setProductForm] = useState<ProductForm>(emptyProductForm);
   const [variantForm, setVariantForm] = useState<VariantForm>(emptyVariantForm);
   const [filters, setFilters] = useState<ProductFilters>(emptyProductFilters);
-  const [appliedFilters, setAppliedFilters] =
-    useState<ProductFilters>(emptyProductFilters);
   const [maintenanceMode, setMaintenanceMode] =
     useState<MaintenanceMode>("variant");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [catalogPage, setCatalogPage] = useState(1);
 
-  const activeCategories = categories.filter((category) =>
+  const sortedCategories = useMemo(
+    () => [...categories].sort(compareCategories),
+    [categories]
+  );
+  const sortedProducts = useMemo(
+    () =>
+      [...products].sort((first, second) => {
+        const categoryOrder = compareCategories(
+          first.categoria,
+          second.categoria
+        );
+
+        return categoryOrder || spanishCollator.compare(
+          first.nombreProducto,
+          second.nombreProducto
+        );
+      }),
+    [products]
+  );
+  const activeCategories = sortedCategories.filter((category) =>
     isActiveStatus(category.estado)
   );
   const allVariants = products.flatMap((product) => product.variantes);
@@ -152,18 +194,18 @@ export function ProductsPage() {
 
   const filteredProducts = useMemo(
     () =>
-      products.filter((product) => {
-        const search = appliedFilters.busqueda.trim().toLowerCase();
+      sortedProducts.filter((product) => {
+        const search = filters.busqueda.trim().toLowerCase();
         const matchesCategory =
-          !appliedFilters.idCategoria ||
-          product.idCategoria === appliedFilters.idCategoria;
+          !filters.idCategoria ||
+          product.idCategoria === filters.idCategoria;
         const matchesStatus =
-          !appliedFilters.estado ||
-          product.estado.toLowerCase() === appliedFilters.estado;
+          !filters.estado ||
+          product.estado.toLowerCase() === filters.estado;
         const matchesCustomization =
-          !appliedFilters.permitePersonalizacion ||
+          !filters.permitePersonalizacion ||
           String(product.permitePersonalizacion) ===
-            appliedFilters.permitePersonalizacion;
+            filters.permitePersonalizacion;
         const matchesSearch =
           !search ||
           product.nombreProducto.toLowerCase().includes(search) ||
@@ -179,15 +221,37 @@ export function ProductsPage() {
           matchesSearch
         );
       }),
-    [appliedFilters, products]
+    [filters, sortedProducts]
   );
 
   const productRows = filteredProducts.flatMap((product) =>
-    product.variantes.map((variant) => ({
+    [...product.variantes]
+      .sort((first, second) =>
+        spanishCollator.compare(first.nombreVariante, second.nombreVariante)
+      )
+      .map((variant) => ({
       product,
       variant
-    }))
+      }))
   );
+  const totalCatalogPages = Math.max(
+    1,
+    Math.ceil(productRows.length / catalogPageSize)
+  );
+  const visibleProductRows = productRows.slice(
+    (catalogPage - 1) * catalogPageSize,
+    catalogPage * catalogPageSize
+  );
+
+  useEffect(() => {
+    setCatalogPage(1);
+  }, [filters]);
+
+  useEffect(() => {
+    if (catalogPage > totalCatalogPages) {
+      setCatalogPage(totalCatalogPages);
+    }
+  }, [catalogPage, totalCatalogPages]);
 
   async function loadCatalog() {
     setIsLoading(true);
@@ -393,6 +457,7 @@ export function ProductsPage() {
       idCategoria: category.idCategoria,
       nombreCategoria: category.nombreCategoria
     });
+    scrollToMaintenanceForm();
   }
 
   function editProduct(product: Product) {
@@ -409,6 +474,7 @@ export function ProductsPage() {
       stockMinimo: "",
       controlaStock: true
     });
+    scrollToMaintenanceForm();
   }
 
   function editVariant(productId: number, variant: ProductVariant) {
@@ -422,6 +488,7 @@ export function ProductsPage() {
       stockMinimo: variant.stockMinimo,
       controlaStock: variant.controlaStock
     });
+    scrollToMaintenanceForm();
   }
 
   function startNewCategory() {
@@ -429,6 +496,15 @@ export function ProductsPage() {
     setCategoryForm(emptyCategoryForm);
     setError("");
     setSuccess("");
+    scrollToMaintenanceForm();
+  }
+
+  function scrollToMaintenanceForm() {
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById("maintenance-form")
+        ?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    });
   }
 
   function startNewProduct() {
@@ -447,7 +523,6 @@ export function ProductsPage() {
 
   function clearFilters() {
     setFilters(emptyProductFilters);
-    setAppliedFilters(emptyProductFilters);
   }
 
   return (
@@ -504,13 +579,7 @@ export function ProductsPage() {
       </section>
 
       <Card>
-        <form
-          className="filters-form filters-form--catalog"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setAppliedFilters(filters);
-          }}
-        >
+        <div className="filters-form filters-form--catalog">
           <label className="field">
             <span>Categoria</span>
             <select
@@ -523,7 +592,7 @@ export function ProductsPage() {
               value={filters.idCategoria}
             >
               <option value="">Todas</option>
-              {categories.map((category) => (
+              {sortedCategories.map((category) => (
                 <option key={category.idCategoria} value={category.idCategoria}>
                   {category.nombreCategoria}
                 </option>
@@ -575,9 +644,6 @@ export function ProductsPage() {
             value={filters.busqueda}
           />
           <div className="filters-form__actions">
-            <Button type="submit" onClick={() => setAppliedFilters(filters)}>
-              Filtrar
-            </Button>
             <Button
               type="button"
               variant="secondary"
@@ -586,7 +652,7 @@ export function ProductsPage() {
               Limpiar
             </Button>
           </div>
-        </form>
+        </div>
       </Card>
 
       <section className="catalog-maintenance-grid">
@@ -594,7 +660,9 @@ export function ProductsPage() {
           <div className="card-heading">
             <h2>Listado de productos y variantes</h2>
             <span className="table-count">
-              {isLoading ? "Cargando..." : `${productRows.length} variantes`}
+              {isLoading
+                ? "Cargando..."
+                : `${productRows.length} variantes encontradas`}
             </span>
           </div>
           <div className="table-wrapper">
@@ -612,8 +680,8 @@ export function ProductsPage() {
                 </tr>
               </thead>
               <tbody>
-                {productRows.length ? (
-                  productRows.map(({ product, variant }) => (
+                {visibleProductRows.length ? (
+                  visibleProductRows.map(({ product, variant }) => (
                     <tr key={variant.idVariante}>
                       <td>{product.categoria?.nombreCategoria ?? "Sin categoria"}</td>
                       <td>{product.nombreProducto}</td>
@@ -625,14 +693,18 @@ export function ProductsPage() {
                       <td>
                         <div className="table-actions">
                           <button
-                            className="table-link"
+                            className="table-action-button table-action-button--muted"
                             type="button"
                             onClick={() => editProduct(product)}
                           >
                             Editar producto
                           </button>
                           <button
-                            className="table-link"
+                            className={`table-action-button ${
+                              isActiveStatus(product.estado)
+                                ? "table-action-button--danger"
+                                : "table-action-button--success"
+                            }`}
                             type="button"
                             onClick={() => void handleToggleProduct(product.idProducto)}
                           >
@@ -641,14 +713,18 @@ export function ProductsPage() {
                               : "Activar producto"}
                           </button>
                           <button
-                            className="table-link"
+                            className="table-action-button table-action-button--muted"
                             type="button"
                             onClick={() => editVariant(product.idProducto, variant)}
                           >
                             Editar variante
                           </button>
                           <button
-                            className="table-link"
+                            className={`table-action-button ${
+                              isActiveStatus(variant.estado)
+                                ? "table-action-button--danger"
+                                : "table-action-button--success"
+                            }`}
                             type="button"
                             onClick={() =>
                               void handleToggleVariant(variant.idVariante)
@@ -670,10 +746,53 @@ export function ProductsPage() {
               </tbody>
             </table>
           </div>
+          {productRows.length > 0 ? (
+            <div className="pagination catalog-pagination">
+              <span>
+                Mostrando {(catalogPage - 1) * catalogPageSize + 1}-
+                {Math.min(catalogPage * catalogPageSize, productRows.length)} de {productRows.length}
+              </span>
+              <Button
+                disabled={catalogPage <= 1}
+                type="button"
+                variant="secondary"
+                onClick={() => setCatalogPage((page) => Math.max(1, page - 1))}
+              >
+                Anterior
+              </Button>
+              <span aria-live="polite">
+                Pagina {catalogPage} de {totalCatalogPages}
+              </span>
+              <Button
+                disabled={catalogPage >= totalCatalogPages}
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  setCatalogPage((page) => Math.min(totalCatalogPages, page + 1))
+                }
+              >
+                Siguiente
+              </Button>
+            </div>
+          ) : null}
         </Card>
 
-        <Card className="maintenance-card">
-          <h2>Formulario de mantenimiento</h2>
+        <div className="catalog-maintenance-side">
+        <div id="maintenance-form">
+          <Card className="maintenance-card">
+            <h2>
+            {maintenanceMode === "category"
+              ? categoryForm.idCategoria
+                ? "Editar categoria"
+                : "Nueva categoria"
+              : maintenanceMode === "product"
+                ? productForm.idProducto
+                  ? "Editar producto"
+                  : "Nuevo producto"
+                : variantForm.idVariante
+                  ? "Editar variante"
+                  : "Nueva variante"}
+            </h2>
 
           {maintenanceMode === "category" ? (
             <form className="form-stack" onSubmit={handleCategorySubmit}>
@@ -728,7 +847,7 @@ export function ProductsPage() {
                   value={productForm.idCategoria}
                 >
                   <option value="">Seleccionar</option>
-                  {categories.map((category) => (
+                  {sortedCategories.map((category) => (
                     <option key={category.idCategoria} value={category.idCategoria}>
                       {category.nombreCategoria}
                     </option>
@@ -875,7 +994,7 @@ label="Stock actual"
                   value={variantForm.idProducto}
                 >
                   <option value="">Seleccionar</option>
-                  {products.map((product) => (
+                  {sortedProducts.map((product) => (
                     <option key={product.idProducto} value={product.idProducto}>
                       {product.nombreProducto}
                     </option>
@@ -964,32 +1083,51 @@ label="Stock actual"
               </div>
             </form>
           ) : null}
-        </Card>
-      </section>
+          </Card>
+        </div>
 
-      <Card className="categories-summary-card">
+        <Card className="categories-summary-card">
         <div className="card-heading">
-          <h2>Categorias del local</h2>
+          <h2>Administrar categorias</h2>
           <span className="table-count">{categories.length} registradas</span>
         </div>
-        <div className="category-chip-list">
-          {categories.map((category) => (
-            <div className="category-chip" key={category.idCategoria}>
-              <button type="button" onClick={() => editCategory(category)}>
-                {category.nombreCategoria}
-              </button>
-              <span>{isActiveStatus(category.estado) ? "Activa" : "Inactiva"}</span>
-              <button
-                className="table-link"
-                type="button"
-                onClick={() => void handleToggleCategory(category.idCategoria)}
-              >
-                {isActiveStatus(category.estado) ? "Desactivar" : "Activar"}
-              </button>
-            </div>
-          ))}
+        {sortedCategories.length ? (
+          <div className="category-chip-list">
+            {sortedCategories.map((category) => (
+              <div className="category-chip" key={category.idCategoria}>
+                <strong className="category-chip__name">
+                  {category.nombreCategoria}
+                </strong>
+                {getStatusBadge(category.estado)}
+                <div className="table-actions">
+                  <button
+                    className="table-action-button table-action-button--muted"
+                    type="button"
+                    onClick={() => editCategory(category)}
+                  >
+                    Editar
+                  </button>
+                  <button
+                    className={`table-action-button ${
+                      isActiveStatus(category.estado)
+                        ? "table-action-button--danger"
+                        : "table-action-button--success"
+                    }`}
+                    type="button"
+                    onClick={() => void handleToggleCategory(category.idCategoria)}
+                  >
+                    {isActiveStatus(category.estado) ? "Desactivar" : "Activar"}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="empty-state">No hay categorias registradas.</div>
+        )}
+        </Card>
         </div>
-      </Card>
+      </section>
     </div>
   );
 }

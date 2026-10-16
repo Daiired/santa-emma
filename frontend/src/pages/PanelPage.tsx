@@ -3,10 +3,16 @@ import { Link } from "react-router-dom";
 
 import { getTodayDashboard } from "../api/dashboard.api";
 import { Badge } from "../components/ui/Insignia";
+import { Button } from "../components/ui/Boton";
 import { Card } from "../components/ui/Tarjeta";
 import type { DashboardToday } from "../types/dashboard.types";
+import type { OrderStatus, PaymentStatus } from "../types/pedido.types";
 import { formatCurrency } from "../utils/formatCurrency";
-import { formatDateTime, formatTime, toInputDate } from "../utils/formatDate";
+import { formatDateTime, toInputDate } from "../utils/formatDate";
+import { formatOrderStatus, formatPaymentStatus } from "../utils/formatLabels";
+
+const upcomingOrdersPageSize = 5;
+const activeAlertsPageSize = 4;
 
 const alertTypeLabels: Record<string, string> = {
   alta_demanda: "Alta demanda",
@@ -20,6 +26,14 @@ function formatAlertType(type: string): string {
   return alertTypeLabels[type] ?? type.replaceAll("_", " ");
 }
 
+function getAlertTone(type: string): "success" | "warning" | "danger" {
+  if (type === "pago_pendiente" || type === "posible_sobreventa") {
+    return "danger";
+  }
+
+  return type === "alta_demanda" ? "success" : "warning";
+}
+
 function formatAlertMessage(message: string): string {
   return message.replace(
     /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z/g,
@@ -27,10 +41,63 @@ function formatAlertMessage(message: string): string {
   );
 }
 
+function getOrderStatusTone(status: OrderStatus): "neutral" | "success" | "warning" | "danger" {
+  if (status === "cancelado") {
+    return "danger";
+  }
+
+  if (status === "entregado" || status === "listo") {
+    return "success";
+  }
+
+  if (status === "pendiente" || status === "en preparacion") {
+    return "warning";
+  }
+
+  return "neutral";
+}
+
+function getPaymentStatusTone(status: PaymentStatus): "success" | "warning" | "danger" {
+  if (status === "PAGADO") {
+    return "success";
+  }
+
+  return status === "PARCIAL" ? "warning" : "danger";
+}
+
 export function DashboardPage() {
   const [dashboard, setDashboard] = useState<DashboardToday | null>(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  const [upcomingOrdersPage, setUpcomingOrdersPage] = useState(1);
+  const [activeAlertsPage, setActiveAlertsPage] = useState(1);
+
+  const upcomingOrders = [...(dashboard?.nextOrders ?? [])].sort(
+    (first, second) =>
+      new Date(first.fechaEntrega).getTime() -
+      new Date(second.fechaEntrega).getTime()
+  );
+  const upcomingOrdersPageCount = Math.max(
+    1,
+    Math.ceil(upcomingOrders.length / upcomingOrdersPageSize)
+  );
+  const visibleUpcomingOrders = upcomingOrders.slice(
+    (upcomingOrdersPage - 1) * upcomingOrdersPageSize,
+    upcomingOrdersPage * upcomingOrdersPageSize
+  );
+  const activeAlerts = [...(dashboard?.alerts ?? [])].sort(
+    (first, second) =>
+      new Date(second.fechaCreacion).getTime() -
+      new Date(first.fechaCreacion).getTime()
+  );
+  const activeAlertsPageCount = Math.max(
+    1,
+    Math.ceil(activeAlerts.length / activeAlertsPageSize)
+  );
+  const visibleActiveAlerts = activeAlerts.slice(
+    (activeAlertsPage - 1) * activeAlertsPageSize,
+    activeAlertsPage * activeAlertsPageSize
+  );
 
   useEffect(() => {
     getTodayDashboard()
@@ -141,29 +208,68 @@ export function DashboardPage() {
           </div>
           {isLoading ? (
             <div className="empty-state">Cargando pedidos proximos...</div>
-          ) : dashboard?.nextOrders.length ? (
-            <div className="table-wrapper">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Cliente</th>
-                    <th>Hora</th>
-                    <th>Estado</th>
-                    <th>Pago</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {dashboard.nextOrders.map((order) => (
-                    <tr key={order.idPedido}>
-                      <td>{order.nombreCliente}</td>
-                      <td>{formatTime(order.fechaEntrega)}</td>
-                      <td>{order.estadoPedido}</td>
-                      <td>{order.estadoPago}</td>
+          ) : upcomingOrders.length ? (
+            <>
+              <div className="table-wrapper">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Cliente</th>
+                      <th>Entrega</th>
+                      <th>Estado</th>
+                      <th>Pago</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {visibleUpcomingOrders.map((order) => (
+                      <tr key={order.idPedido}>
+                        <td>{order.nombreCliente}</td>
+                        <td>{formatDateTime(order.fechaEntrega)}</td>
+                        <td>
+                          <Badge tone={getOrderStatusTone(order.estadoPedido)}>
+                            {formatOrderStatus(order.estadoPedido)}
+                          </Badge>
+                        </td>
+                        <td>
+                          <Badge tone={getPaymentStatusTone(order.estadoPago)}>
+                            {formatPaymentStatus(order.estadoPago)}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {upcomingOrders.length > upcomingOrdersPageSize ? (
+                <div className="pagination dashboard-pagination">
+                  <Button
+                    disabled={upcomingOrdersPage <= 1}
+                    type="button"
+                    variant="secondary"
+                    onClick={() =>
+                      setUpcomingOrdersPage((page) => Math.max(1, page - 1))
+                    }
+                  >
+                    Anterior
+                  </Button>
+                  <span>
+                    {upcomingOrdersPage} / {upcomingOrdersPageCount}
+                  </span>
+                  <Button
+                    disabled={upcomingOrdersPage >= upcomingOrdersPageCount}
+                    type="button"
+                    variant="secondary"
+                    onClick={() =>
+                      setUpcomingOrdersPage((page) =>
+                        Math.min(upcomingOrdersPageCount, page + 1)
+                      )
+                    }
+                  >
+                    Siguiente
+                  </Button>
+                </div>
+              ) : null}
+            </>
           ) : (
             <div className="empty-state">No hay pedidos proximos registrados.</div>
           )}
@@ -176,21 +282,59 @@ export function DashboardPage() {
           </div>
           {isLoading ? (
             <div className="empty-state">Cargando alertas...</div>
-          ) : dashboard?.alerts.length ? (
-            <div className="stack-list">
-              {dashboard.alerts.map((alert) => (
-                <Link
-                  className="stack-list__item"
-                  key={alert.idAlerta}
-                  to="/alerts"
-                >
-                  <span className="stack-list__eyebrow">
-                    {formatAlertType(alert.tipoAlerta)}
+          ) : activeAlerts.length ? (
+            <>
+              <div className="dashboard-alert-list">
+                {visibleActiveAlerts.map((alert) => (
+                  <Link
+                    className="dashboard-alert"
+                    key={alert.idAlerta}
+                    to="/alerts"
+                  >
+                    <span className="dashboard-alert__meta">
+                      <Badge tone={getAlertTone(alert.tipoAlerta)}>
+                        {formatAlertType(alert.tipoAlerta)}
+                      </Badge>
+                      <time dateTime={alert.fechaCreacion}>
+                        {formatDateTime(alert.fechaCreacion)}
+                      </time>
+                    </span>
+                    <span className="dashboard-alert__message">
+                      {formatAlertMessage(alert.mensaje)}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+              {activeAlerts.length > activeAlertsPageSize ? (
+                <div className="pagination dashboard-pagination">
+                  <Button
+                    disabled={activeAlertsPage <= 1}
+                    type="button"
+                    variant="secondary"
+                    onClick={() =>
+                      setActiveAlertsPage((page) => Math.max(1, page - 1))
+                    }
+                  >
+                    Anterior
+                  </Button>
+                  <span>
+                    {activeAlertsPage} / {activeAlertsPageCount}
                   </span>
-                  <span>{formatAlertMessage(alert.mensaje)}</span>
-                </Link>
-              ))}
-            </div>
+                  <Button
+                    disabled={activeAlertsPage >= activeAlertsPageCount}
+                    type="button"
+                    variant="secondary"
+                    onClick={() =>
+                      setActiveAlertsPage((page) =>
+                        Math.min(activeAlertsPageCount, page + 1)
+                      )
+                    }
+                  >
+                    Siguiente
+                  </Button>
+                </div>
+              ) : null}
+            </>
           ) : (
             <div className="empty-state">No hay alertas activas.</div>
           )}

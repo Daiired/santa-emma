@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import {
   createInventoryMovement,
@@ -34,6 +34,10 @@ type StockFilters = {
   idCategoria: number | "";
   estadoStock: string;
   busqueda: string;
+};
+
+type MovementFilters = {
+  busqueda: string;
   tipoMovimiento: StockMovementType | "";
 };
 
@@ -48,9 +52,16 @@ const emptyMovementForm: MovementForm = {
 const emptyStockFilters: StockFilters = {
   busqueda: "",
   estadoStock: "",
-  idCategoria: "",
+  idCategoria: ""
+};
+
+const emptyMovementFilters: MovementFilters = {
+  busqueda: "",
   tipoMovimiento: ""
 };
+
+const stockTablePageSize = 10;
+const lowStockPageSize = 6;
 
 function parseNumberInput(value: string): number | "" {
   return value === "" ? "" : Number(value);
@@ -97,14 +108,18 @@ export function StockPage() {
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
   const [movementForm, setMovementForm] =
     useState<MovementForm>(emptyMovementForm);
+  const movementFormRef = useRef<HTMLFormElement | null>(null);
+  const movementVariantSelectRef = useRef<HTMLSelectElement | null>(null);
   const [filters, setFilters] = useState<StockFilters>(emptyStockFilters);
-  const [appliedFilters, setAppliedFilters] =
-    useState<StockFilters>(emptyStockFilters);
+  const [movementFilters, setMovementFilters] =
+    useState<MovementFilters>(emptyMovementFilters);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [resettingVariantId, setResettingVariantId] = useState<number | null>(null);
+  const [variantsPage, setVariantsPage] = useState(1);
+  const [lowStockPage, setLowStockPage] = useState(1);
 
   const variants = useMemo<StockVariant[]>(
     () =>
@@ -142,13 +157,13 @@ export function StockPage() {
   const filteredVariants = useMemo(
     () =>
       variants.filter((variant) => {
-        const search = appliedFilters.busqueda.trim().toLowerCase();
+        const search = filters.busqueda.trim().toLowerCase();
         const matchesCategory =
-          !appliedFilters.idCategoria ||
-          variant.producto.idCategoria === appliedFilters.idCategoria;
+          !filters.idCategoria ||
+          variant.producto.idCategoria === filters.idCategoria;
         const matchesStock =
-          !appliedFilters.estadoStock ||
-          getStockLabel(variant).toLowerCase() === appliedFilters.estadoStock;
+          !filters.estadoStock ||
+          getStockLabel(variant).toLowerCase() === filters.estadoStock;
         const matchesSearch =
           !search ||
           variant.nombreVariante.toLowerCase().includes(search) ||
@@ -157,21 +172,56 @@ export function StockPage() {
         return matchesCategory && matchesStock && matchesSearch;
       }),
     [
-      appliedFilters.busqueda,
-      appliedFilters.estadoStock,
-      appliedFilters.idCategoria,
+      filters.busqueda,
+      filters.estadoStock,
+      filters.idCategoria,
       variants
     ]
   );
   const filteredMovements = useMemo(
-    () =>
-      movements.filter(
-        (movement) =>
-          !appliedFilters.tipoMovimiento ||
-          movement.tipoMovimiento === appliedFilters.tipoMovimiento
-      ),
-    [appliedFilters.tipoMovimiento, movements]
+    () => {
+      const search = movementFilters.busqueda.trim().toLowerCase();
+
+      return movements.filter((movement) => {
+        const productName =
+          movement.varianteProducto.producto.nombreProducto.toLowerCase();
+        const variantName =
+          movement.varianteProducto.nombreVariante.toLowerCase();
+        const matchesSearch =
+          !search || productName.includes(search) || variantName.includes(search);
+        const matchesType =
+          !movementFilters.tipoMovimiento ||
+          movement.tipoMovimiento === movementFilters.tipoMovimiento;
+
+        return matchesSearch && matchesType;
+      });
+    },
+    [movementFilters.busqueda, movementFilters.tipoMovimiento, movements]
   );
+  const totalVariantsPages = Math.max(
+    1,
+    Math.ceil(filteredVariants.length / stockTablePageSize)
+  );
+  const totalLowStockPages = Math.max(
+    1,
+    Math.ceil(lowStock.length / lowStockPageSize)
+  );
+  const paginatedVariants = filteredVariants.slice(
+    (variantsPage - 1) * stockTablePageSize,
+    variantsPage * stockTablePageSize
+  );
+  const paginatedLowStock = lowStock.slice(
+    (lowStockPage - 1) * lowStockPageSize,
+    lowStockPage * lowStockPageSize
+  );
+
+  useEffect(() => {
+    setVariantsPage((page) => Math.min(page, totalVariantsPages));
+  }, [totalVariantsPages]);
+
+  useEffect(() => {
+    setLowStockPage((page) => Math.min(page, totalLowStockPages));
+  }, [totalLowStockPages]);
 
   async function loadStock() {
     setIsLoading(true);
@@ -290,7 +340,7 @@ export function StockPage() {
       {error ? <p className="form-error">{error}</p> : null}
       {success ? <p className="form-success">{success}</p> : null}
 
-      <section className="dashboard-grid dashboard-grid--compact">
+      <section className="dashboard-grid dashboard-grid--compact dashboard-grid--stock">
         <Card className="metric-card">
           <span>Variantes activas</span>
           <strong>{variants.length}</strong>
@@ -319,22 +369,17 @@ export function StockPage() {
       </section>
 
       <Card>
-        <form
-          className="filters-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setAppliedFilters(filters);
-          }}
-        >
+        <div className="filters-form filters-form--stock">
           <label className="field">
             <span>Categoria</span>
             <select
-              onChange={(event) =>
+              onChange={(event) => {
+                setVariantsPage(1);
                 setFilters((current) => ({
                   ...current,
                   idCategoria: Number(event.target.value) || ""
-                }))
-              }
+                }));
+              }}
               value={filters.idCategoria}
             >
               <option value="">Todas</option>
@@ -348,12 +393,13 @@ export function StockPage() {
           <label className="field">
             <span>Estado stock</span>
             <select
-              onChange={(event) =>
+              onChange={(event) => {
+                setVariantsPage(1);
                 setFilters((current) => ({
                   ...current,
                   estadoStock: event.target.value
-                }))
-              }
+                }));
+              }}
               value={filters.estadoStock}
             >
               <option value="">Todos</option>
@@ -366,47 +412,29 @@ export function StockPage() {
           <Input
             label="Buscar variante"
             name="buscarVariante"
-            onChange={(event) =>
+            onChange={(event) => {
+              setVariantsPage(1);
               setFilters((current) => ({
                 ...current,
                 busqueda: event.target.value
-              }))
-            }
-            placeholder="Nombre del producto"
+              }));
+            }}
+            placeholder="Variante o producto"
             value={filters.busqueda}
           />
-          <label className="field">
-            <span>Movimiento</span>
-            <select
-              onChange={(event) =>
-                setFilters((current) => ({
-                  ...current,
-                  tipoMovimiento: event.target.value as StockMovementType | ""
-                }))
-              }
-              value={filters.tipoMovimiento}
-            >
-              <option value="">Todos</option>
-              <option value="entrada">Entrada</option>
-              <option value="salida">Salida</option>
-              <option value="ajuste">Ajuste</option>
-              <option value="merma">Merma</option>
-            </select>
-          </label>
           <div className="filters-form__actions">
-            <Button type="submit">Filtrar</Button>
             <Button
               type="button"
               variant="secondary"
               onClick={() => {
                 setFilters(emptyStockFilters);
-                setAppliedFilters(emptyStockFilters);
+                setVariantsPage(1);
               }}
             >
               Limpiar
             </Button>
           </div>
-        </form>
+        </div>
       </Card>
 
       <section className="stock-main-grid">
@@ -432,7 +460,7 @@ export function StockPage() {
               </thead>
               <tbody>
                 {filteredVariants.length ? (
-                  filteredVariants.map((variant) => (
+                  paginatedVariants.map((variant) => (
                     <tr key={variant.idVariante}>
                       <td>
                         {variant.producto.nombreProducto} / {variant.nombreVariante}
@@ -446,11 +474,11 @@ export function StockPage() {
                       </td>
                       <td>
                         {variant.controlaStock ? (
-                          <div className="table-actions-inline">
+                          <div className="table-actions">
                             <button
                               className="table-action-button"
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
                                 setMovementForm((current) => ({
                                   ...current,
                                   idVariante: variant.idVariante,
@@ -458,8 +486,15 @@ export function StockPage() {
                                     variant.stockActual <= variant.stockMinimo
                                       ? "entrada"
                                       : current.tipoMovimiento
-                                }))
-                              }
+                                }));
+                                movementFormRef.current?.scrollIntoView({
+                                  behavior: "smooth",
+                                  block: "center"
+                                });
+                                movementVariantSelectRef.current?.focus({
+                                  preventScroll: true
+                                });
+                              }}
                             >
                               Registrar movimiento
                             </button>
@@ -486,12 +521,45 @@ export function StockPage() {
               </tbody>
             </table>
           </div>
+          {filteredVariants.length > 0 ? (
+            <div className="pagination stock-pagination">
+              <span>
+                Mostrando {(variantsPage - 1) * stockTablePageSize + 1}-
+                {Math.min(variantsPage * stockTablePageSize, filteredVariants.length)} de {filteredVariants.length}
+              </span>
+              <Button
+                disabled={variantsPage <= 1}
+                type="button"
+                variant="secondary"
+                onClick={() => setVariantsPage((page) => Math.max(1, page - 1))}
+              >
+                Anterior
+              </Button>
+              <span aria-live="polite">
+                Pagina {variantsPage} de {totalVariantsPages}
+              </span>
+              <Button
+                disabled={variantsPage >= totalVariantsPages}
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  setVariantsPage((page) => Math.min(totalVariantsPages, page + 1))
+                }
+              >
+                Siguiente
+              </Button>
+            </div>
+          ) : null}
         </Card>
 
         <div className="stock-side-stack">
           <Card>
             <h2>Registrar movimiento</h2>
-            <form className="form-stack" onSubmit={handleMovementSubmit}>
+            <form
+              className="form-stack"
+              onSubmit={handleMovementSubmit}
+              ref={movementFormRef}
+            >
               <label className="field">
                 <span>Variante</span>
                 <select
@@ -502,6 +570,7 @@ export function StockPage() {
                     }))
                   }
                   value={movementForm.idVariante}
+                  ref={movementVariantSelectRef}
                 >
                   <option value="">Seleccionar</option>
                   {stockControlledVariants.map((variant) => (
@@ -589,7 +658,7 @@ export function StockPage() {
             </div>
             <div className="stack-list">
               {lowStock.length ? (
-                lowStock.map((variant) => (
+                paginatedLowStock.map((variant) => (
                   <div className="stack-list__item" key={variant.idVariante}>
                     <span className="stack-list__eyebrow">Revisar produccion</span>
                     <strong>{variant.nombreVariante}</strong>
@@ -602,14 +671,84 @@ export function StockPage() {
                 <div className="empty-state">No hay variantes con stock bajo.</div>
               )}
             </div>
+            {lowStock.length > 0 ? (
+              <div className="pagination stock-pagination">
+                <span>
+                  Mostrando {(lowStockPage - 1) * lowStockPageSize + 1}-
+                  {Math.min(lowStockPage * lowStockPageSize, lowStock.length)} de {lowStock.length}
+                </span>
+                <Button
+                  disabled={lowStockPage <= 1}
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setLowStockPage((page) => Math.max(1, page - 1))}
+                >
+                  Anterior
+                </Button>
+                <span aria-live="polite">
+                  Pagina {lowStockPage} de {totalLowStockPages}
+                </span>
+                <Button
+                  disabled={lowStockPage >= totalLowStockPages}
+                  type="button"
+                  variant="secondary"
+                  onClick={() =>
+                    setLowStockPage((page) => Math.min(totalLowStockPages, page + 1))
+                  }
+                >
+                  Siguiente
+                </Button>
+              </div>
+            ) : null}
           </Card>
         </div>
       </section>
 
       <Card>
-          <div className="card-heading">
-            <h2>Historial de movimientos</h2>
+        <div className="card-heading">
+          <h2>Historial de movimientos</h2>
           <span className="table-count">Ultimos {filteredMovements.length}</span>
+        </div>
+        <div className="filters-form filters-form--movement-history">
+          <label className="field">
+            <span>Tipo de movimiento</span>
+            <select
+              onChange={(event) =>
+                setMovementFilters((current) => ({
+                  ...current,
+                  tipoMovimiento: event.target.value as StockMovementType | ""
+                }))
+              }
+              value={movementFilters.tipoMovimiento}
+            >
+              <option value="">Todos</option>
+              <option value="entrada">Entrada</option>
+              <option value="salida">Salida</option>
+              <option value="ajuste">Ajuste</option>
+              <option value="merma">Merma</option>
+            </select>
+          </label>
+          <Input
+            label="Buscar producto o variante"
+            name="buscarMovimiento"
+            onChange={(event) =>
+              setMovementFilters((current) => ({
+                ...current,
+                busqueda: event.target.value
+              }))
+            }
+            placeholder="Nombre del producto o variante"
+            value={movementFilters.busqueda}
+          />
+          <div className="filters-form__actions">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setMovementFilters(emptyMovementFilters)}
+            >
+              Limpiar historial
+            </Button>
+          </div>
         </div>
         <div className="table-wrapper">
           <table className="data-table">

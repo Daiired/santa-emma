@@ -145,17 +145,19 @@ export async function recalculateDemandForecast(date: string, historyDays: numbe
       }
     });
 
-    for (const item of forecastItems) {
-      await tx.prediccionDemanda.create({
-        data: {
+    if (forecastItems.length > 0) {
+      await tx.prediccionDemanda.createMany({
+        data: forecastItems.map((item) => ({
           idVariante: item.idVariante,
           fechaPrediccion: targetDate,
           cantidadSugerida: item.cantidadSugerida,
           criterioCalculo: item.criterioCalculo,
           fechaCalculo: new Date()
-        }
+        }))
       });
     }
+  }, {
+    timeout: 15000
   });
 
   return getDemandForecastByDate(targetDate);

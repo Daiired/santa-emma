@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 export const createOrderSchema = z.object({
-  idCliente: z.coerce.number().int().positive(),
+  idCliente: z.coerce.number().int().positive().optional(),
+  clienteGenerico: z.boolean().optional().default(false),
   idUsuario: z.coerce.number().int().positive().optional(),
   fechaPedido: z.string().min(1).optional(),
   fechaEntrega: z.string().min(1),
@@ -30,6 +31,9 @@ export const createOrderSchema = z.object({
     comuna: z.string().min(1),
     referencia: z.string().min(1).default("Sin referencia")
   }).optional()
+}).refine((payload) => payload.clienteGenerico || payload.idCliente, {
+  message: "Debes indicar un cliente o usar Cliente Generico",
+  path: ["idCliente"]
 });
 
 export const orderParamsSchema = z.object({
@@ -48,9 +52,10 @@ export const listOrdersQuerySchema = z.object({
 
 export const updateOrderSchema = z.object({
   idCliente: z.coerce.number().int().positive().optional(),
+  clienteGenerico: z.boolean().optional(),
   cliente: z.object({
     nombreCliente: z.string().min(1),
-    telefono: z.string().min(1),
+    telefono: z.string().max(10),
     observacion: z.string().min(1).default("Sin observacion")
   }).optional(),
   fechaPedido: z.string().min(1).optional(),

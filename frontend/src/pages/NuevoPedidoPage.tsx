@@ -50,6 +50,20 @@ function formatPaymentMethod(method: string): string {
   return method.charAt(0).toUpperCase() + method.slice(1);
 }
 
+const GENERIC_CUSTOMER_NAME = "Cliente Genérico";
+const spanishAlphabeticalOrder = new Intl.Collator("es", {
+  numeric: true,
+  sensitivity: "base"
+});
+
+function isGenericCustomer(name: string): boolean {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase() === "cliente generico";
+}
+
 const chileInputFormatter = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
   hour: "2-digit",
@@ -69,15 +83,22 @@ function toInputDateTime(value: Date | string): string {
   return `${values.get("year")}-${values.get("month")}-${values.get("day")}T${values.get("hour")}:${values.get("minute")}`;
 }
 
+function getDefaultOrderDates() {
+  const now = new Date();
+  now.setSeconds(0, 0);
+
+  return {
+    fechaPedido: toInputDateTime(now),
+    fechaEntrega: toInputDateTime(new Date(now.getTime() + 10 * 60 * 1000))
+  };
+}
+
 function getInitialOrderDate(): string {
-  return toInputDateTime(new Date());
+  return getDefaultOrderDates().fechaPedido;
 }
 
 function getInitialDeliveryDate(): string {
-  const date = new Date();
-  date.setHours(date.getHours() + 2, 0, 0, 0);
-
-  return toInputDateTime(date);
+  return getDefaultOrderDates().fechaEntrega;
 }
 
 function toApiDateTime(value: string): string {
@@ -107,6 +128,8 @@ export function NewOrderPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [customerResults, setCustomerResults] = useState<Customer[]>([]);
+  const [includeCustomerData, setIncludeCustomerData] = useState(false);
+  const [includeOrderData, setIncludeOrderData] = useState(false);
   const [customerSearch, setCustomerSearch] = useState("");
   const [customerForm, setCustomerForm] = useState<CustomerForm>({
     idCliente: "",
@@ -179,13 +202,23 @@ export function NewOrderPage() {
 
     getOrderById(parsedOrderId)
       .then((order) => {
-        setCustomerForm({
-          idCliente: order.cliente.idCliente,
-          nombreCliente: order.cliente.nombreCliente,
-          observacion: order.cliente.observacion || "Sin observacion",
-          telefono: order.cliente.telefono
-        });
-        setCustomerSearch(order.cliente.nombreCliente);
+        const isGeneric = isGenericCustomer(order.cliente.nombreCliente);
+        setIncludeCustomerData(!isGeneric);
+        setIncludeOrderData(true);
+        setCustomerForm(isGeneric
+          ? {
+              idCliente: "",
+              nombreCliente: "",
+              observacion: "Sin observacion",
+              telefono: ""
+            }
+          : {
+              idCliente: order.cliente.idCliente,
+              nombreCliente: order.cliente.nombreCliente,
+              observacion: order.cliente.observacion || "Sin observacion",
+              telefono: order.cliente.telefono
+            });
+        setCustomerSearch(isGeneric ? "" : order.cliente.nombreCliente);
         setTipoPedido(order.tipoPedido);
         setEstadoPedido(order.estadoPedido);
         setFechaPedido(toInputDateTime(order.fechaPedido));
@@ -224,13 +257,22 @@ export function NewOrderPage() {
         setIsLoadingOrder(false);
       });
   }, [isEditMode, parsedOrderId]);
-  const filteredProducts = useMemo(
-    () =>
-      selectedCategoryId
-        ? products.filter((product) => product.idCategoria === selectedCategoryId)
-        : products,
-    [products, selectedCategoryId]
+  const sortedCategories = useMemo(
+    () => [...categories].sort((a, b) =>
+      spanishAlphabeticalOrder.compare(a.nombreCategoria, b.nombreCategoria)
+    ),
+    [categories]
   );
+
+  const filteredProducts = useMemo(() => {
+    const matchingProducts = selectedCategoryId
+      ? products.filter((product) => product.idCategoria === selectedCategoryId)
+      : products;
+
+    return [...matchingProducts].sort((a, b) =>
+      spanishAlphabeticalOrder.compare(a.nombreProducto, b.nombreProducto)
+    );
+  }, [products, selectedCategoryId]);
 
   const selectedProduct = useMemo(
     () =>
@@ -240,9 +282,11 @@ export function NewOrderPage() {
 
   const activeVariants = useMemo(
     () =>
-      (selectedProduct?.variantes ?? []).filter(
-        (variant) => variant.estado.toLowerCase() === "activo"
-      ),
+      (selectedProduct?.variantes ?? [])
+        .filter((variant) => variant.estado.toLowerCase() === "activo")
+        .sort((a, b) =>
+          spanishAlphabeticalOrder.compare(a.nombreVariante, b.nombreVariante)
+        ),
     [selectedProduct]
   );
 
@@ -258,7 +302,14 @@ export function NewOrderPage() {
     (total, item) => total + getItemSubtotal(item),
     0
   );
-  const deliveryChargeAmount = tipoPedido === "delivery" ? getNumberValue(deliveryCharge) : 0;
+  const effectiveOrderType: OrderType = includeOrderData ? tipoPedido : "retiro";
+  const effectiveOrderStatus: OrderStatus = includeOrderData ? estadoPedido : "pendiente";
+  const effectiveOrderObservation = includeOrderData
+    ? observacionGeneral || "Sin observacion"
+    : "Sin observacion";
+  const deliveryChargeAmount = effectiveOrderType === "delivery"
+    ? getNumberValue(deliveryCharge)
+    : 0;
   const totalAmount = productsAmount + deliveryChargeAmount;
 
   const totalProducts = items.reduce(
@@ -466,7 +517,7 @@ export function NewOrderPage() {
     setError("");
     setSuccess("");
 
-    if (!customerForm.nombreCliente.trim()) {
+    if (includeCustomerData && !customerForm.nombreCliente.trim()) {
       setError("Ingresa el nombre del cliente.");
       return;
     }
@@ -486,7 +537,7 @@ export function NewOrderPage() {
       return;
     }
 
-    if (tipoPedido === "delivery" && !deliveryForm.direccion.trim()) {
+    if (effectiveOrderType === "delivery" && !deliveryForm.direccion.trim()) {
       setError("Los pedidos delivery necesitan direccion de entrega.");
       return;
     }
@@ -499,7 +550,12 @@ export function NewOrderPage() {
     setIsSubmitting(true);
 
     try {
-      const idCliente = await resolveCustomerId();
+      const orderDates = includeOrderData
+        ? { fechaPedido, fechaEntrega }
+        : getDefaultOrderDates();
+      const idCliente = includeCustomerData
+        ? await resolveCustomerId()
+        : undefined;
       const detallesPedido = items.map((item) => ({
         cargoExtra: getNumberValue(item.cargoExtra),
         cantidad: getNumberValue(item.cantidad),
@@ -507,7 +563,7 @@ export function NewOrderPage() {
         observacionPersonalizada: item.observacionPersonalizada || "Sin observacion"
       }));
       const direccionEntrega =
-        tipoPedido === "delivery"
+        effectiveOrderType === "delivery"
           ? {
               comuna: deliveryForm.comuna || "Sin comuna",
               direccion: deliveryForm.direccion,
@@ -517,20 +573,23 @@ export function NewOrderPage() {
 
       if (isEditMode) {
         const order = await updateOrder(parsedOrderId, {
-          cliente: {
-            nombreCliente: customerForm.nombreCliente.trim(),
-            observacion: customerForm.observacion || "Sin observacion",
-            telefono: customerForm.telefono.trim()
-          },
+          clienteGenerico: !includeCustomerData,
+          ...(includeCustomerData && idCliente ? {
+            cliente: {
+              nombreCliente: customerForm.nombreCliente.trim(),
+              observacion: customerForm.observacion || "Sin observacion",
+              telefono: customerForm.telefono.trim()
+            },
+            idCliente
+          } : {}),
           costoDelivery: deliveryChargeAmount,
           detallesPedido,
           direccionEntrega,
-          estadoPedido,
-          fechaEntrega: toApiDateTime(fechaEntrega),
-          fechaPedido: toApiDateTime(fechaPedido),
-          idCliente,
-          observacionGeneral: observacionGeneral || "Sin observacion",
-          tipoPedido
+          estadoPedido: effectiveOrderStatus,
+          fechaEntrega: toApiDateTime(orderDates.fechaEntrega),
+          fechaPedido: toApiDateTime(orderDates.fechaPedido),
+          observacionGeneral: effectiveOrderObservation,
+          tipoPedido: effectiveOrderType
         });
 
         setSuccess("Pedido actualizado correctamente.");
@@ -539,20 +598,21 @@ export function NewOrderPage() {
       }
 
       const order = await createOrder({
+        clienteGenerico: !includeCustomerData,
         costoDelivery: deliveryChargeAmount,
         detallesPedido,
         direccionEntrega,
-        estadoPedido: "pendiente",
-        fechaEntrega: toApiDateTime(fechaEntrega),
-        fechaPedido: toApiDateTime(fechaPedido),
-        idCliente,
-        observacionGeneral: observacionGeneral || "Sin observacion",
+        estadoPedido: effectiveOrderStatus,
+        fechaEntrega: toApiDateTime(orderDates.fechaEntrega),
+        fechaPedido: toApiDateTime(orderDates.fechaPedido),
+        ...(includeCustomerData && idCliente ? { idCliente } : {}),
+        observacionGeneral: effectiveOrderObservation,
         pagos: initialPayments.map((payment) => ({
           metodoPago: payment.metodoPago,
           monto: payment.monto,
           observacion: payment.observacion
         })),
-        tipoPedido
+        tipoPedido: effectiveOrderType
       });
 
       setSuccess("Pedido guardado correctamente.");
@@ -601,128 +661,164 @@ export function NewOrderPage() {
             <h2>Datos del cliente</h2>
           </div>
           <div className="form-grid form-grid--two">
-            <div className="customer-search-block form-grid__wide">
-              <Input
-                label="Buscar cliente"
-                name="customerSearch"
-                onChange={(event) => setCustomerSearch(event.target.value)}
-                placeholder="Nombre o telefono"
-                value={customerSearch}
+            <label className="checkbox-field form-grid__wide">
+              <input
+                checked={includeCustomerData}
+                onChange={(event) => {
+                  setIncludeCustomerData(event.target.checked);
+                  setCustomerResults([]);
+                }}
+                type="checkbox"
               />
-              <Button type="button" variant="secondary" onClick={handleSearchCustomers}>
-                Buscar cliente
-              </Button>
-            </div>
-            {customerResults.length ? (
-              <div className="customer-results form-grid__wide">
-                {customerResults.map((customer) => (
-                  <button
-                    key={customer.idCliente}
-                    type="button"
-                    onClick={() => selectCustomer(customer)}
-                  >
-                    {customer.nombreCliente} | {customer.telefono}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            <Input
-              label="Nombre cliente"
-              name="nombreCliente"
-              onChange={(event) =>
-                setCustomerForm((current) => ({
-                  ...current,
-                  idCliente: isEditMode ? current.idCliente : "",
-                  nombreCliente: event.target.value
-                }))
-              }
-              placeholder="Ej: Maria Gonzalez"
-              value={customerForm.nombreCliente}
-            />
-            <Input
-              label="Telefono"
-              maxLength={10}
-              name="telefono"
-              onChange={(event) =>
-                setCustomerForm((current) => ({
-                  ...current,
-                  idCliente: isEditMode ? current.idCliente : "",
-                  telefono: event.target.value
-                }))
-              }
-              placeholder="Ej: 912345678"
-              value={customerForm.telefono}
-            />
-            <label className="field form-grid__wide">
-              <span>Observacion cliente</span>
-              <textarea
-                onChange={(event) =>
-                  setCustomerForm((current) => ({
-                    ...current,
-                    observacion: event.target.value
-                  }))
-                }
-                value={customerForm.observacion}
-              />
+              <span>Agregar datos del cliente</span>
             </label>
+            {includeCustomerData ? (
+              <>
+                <div className="customer-search-block form-grid__wide">
+                  <Input
+                    label="Buscar cliente"
+                    name="customerSearch"
+                    onChange={(event) => setCustomerSearch(event.target.value)}
+                    placeholder="Nombre o telefono"
+                    value={customerSearch}
+                  />
+                  <Button type="button" variant="secondary" onClick={handleSearchCustomers}>
+                    Buscar cliente
+                  </Button>
+                </div>
+                {customerResults.length ? (
+                  <div className="customer-results form-grid__wide">
+                    {customerResults.map((customer) => (
+                      <button
+                        key={customer.idCliente}
+                        type="button"
+                        onClick={() => selectCustomer(customer)}
+                      >
+                        {customer.nombreCliente} | {customer.telefono}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <Input
+                  label="Nombre cliente"
+                  name="nombreCliente"
+                  onChange={(event) =>
+                    setCustomerForm((current) => ({
+                      ...current,
+                      idCliente: isEditMode ? current.idCliente : "",
+                      nombreCliente: event.target.value
+                    }))
+                  }
+                  placeholder="Ej: Maria Gonzalez"
+                  value={customerForm.nombreCliente}
+                />
+                <Input
+                  label="Telefono"
+                  maxLength={10}
+                  name="telefono"
+                  onChange={(event) =>
+                    setCustomerForm((current) => ({
+                      ...current,
+                      idCliente: isEditMode ? current.idCliente : "",
+                      telefono: event.target.value
+                    }))
+                  }
+                  placeholder="Ej: 912345678"
+                  value={customerForm.telefono}
+                />
+                <label className="field form-grid__wide">
+                  <span>Observacion cliente</span>
+                  <textarea
+                    onChange={(event) =>
+                      setCustomerForm((current) => ({
+                        ...current,
+                        observacion: event.target.value
+                      }))
+                    }
+                    value={customerForm.observacion}
+                  />
+                </label>
+              </>
+            ) : (
+              <p className="customer-default-note form-grid__wide">
+                El pedido se registrará a nombre de <strong>{GENERIC_CUSTOMER_NAME}</strong>.
+              </p>
+            )}
           </div>
         </Card>
 
         <Card>
           <h2>Datos del pedido</h2>
           <div className="form-grid form-grid--two">
-            <label className="field">
-              <span>Tipo de pedido</span>
-              <select
-                onChange={(event) => {
-                  const nextType = event.target.value as OrderType;
-                  setTipoPedido(nextType);
-                  if (nextType !== "delivery") {
-                    setDeliveryCharge("");
-                  }
-                }}
-                value={tipoPedido}
-              >
-                <option value="retiro">Retiro</option>
-                <option value="local">Local</option>
-                <option value="delivery">Delivery</option>
-              </select>
-            </label>
-            <Input
-              label="Fecha pedido"
-              name="fechaPedido"
-              onChange={(event) => setFechaPedido(event.target.value)}
-              type="datetime-local"
-              value={fechaPedido}
-            />
-            <Input
-              label="Fecha y hora entrega"
-              name="fechaEntrega"
-              onChange={(event) => setFechaEntrega(event.target.value)}
-              type="datetime-local"
-              value={fechaEntrega}
-            />
-            <label className="field">
-              <span>Estado pedido</span>
-              <select
-                onChange={(event) => setEstadoPedido(event.target.value as OrderStatus)}
-                value={estadoPedido}
-              >
-                <option value="pendiente">Pendiente</option>
-                <option value="en preparacion">En preparacion</option>
-                <option value="listo">Listo</option>
-                <option value="entregado">Entregado</option>
-                <option value="cancelado">Cancelado</option>
-              </select>
-            </label>
-
-            <label className="field form-grid__wide">
-              <span>Observacion general</span>
-              <textarea
-                onChange={(event) => setObservacionGeneral(event.target.value)}
-                value={observacionGeneral}
+            <label className="checkbox-field form-grid__wide">
+              <input
+                checked={includeOrderData}
+                onChange={(event) => setIncludeOrderData(event.target.checked)}
+                type="checkbox"
               />
+              <span>Agregar datos del pedido</span>
             </label>
+            {includeOrderData ? (
+              <>
+                <label className="field">
+                  <span>Tipo de pedido</span>
+                  <select
+                    onChange={(event) => {
+                      const nextType = event.target.value as OrderType;
+                      setTipoPedido(nextType);
+                      if (nextType !== "delivery") {
+                        setDeliveryCharge("");
+                      }
+                    }}
+                    value={tipoPedido}
+                  >
+                    <option value="retiro">Retiro</option>
+                    <option value="local">Local</option>
+                    <option value="delivery">Delivery</option>
+                  </select>
+                </label>
+                <Input
+                  label="Fecha pedido"
+                  name="fechaPedido"
+                  onChange={(event) => setFechaPedido(event.target.value)}
+                  type="datetime-local"
+                  value={fechaPedido}
+                />
+                <Input
+                  label="Fecha y hora entrega"
+                  name="fechaEntrega"
+                  onChange={(event) => setFechaEntrega(event.target.value)}
+                  type="datetime-local"
+                  value={fechaEntrega}
+                />
+                <label className="field">
+                  <span>Estado pedido</span>
+                  <select
+                    onChange={(event) => setEstadoPedido(event.target.value as OrderStatus)}
+                    value={estadoPedido}
+                  >
+                    <option value="pendiente">Pendiente</option>
+                    <option value="en preparacion">En preparacion</option>
+                    <option value="listo">Listo</option>
+                    <option value="entregado">Entregado</option>
+                    <option value="cancelado">Cancelado</option>
+                  </select>
+                </label>
+
+                <label className="field form-grid__wide">
+                  <span>Observacion general</span>
+                  <textarea
+                    onChange={(event) => setObservacionGeneral(event.target.value)}
+                    value={observacionGeneral}
+                  />
+                </label>
+              </>
+            ) : (
+              <p className="customer-default-note form-grid__wide">
+                Se usarán los valores predeterminados: Retiro, pedido ahora, entrega en 10 minutos,
+                estado Pendiente y sin observación.
+              </p>
+            )}
           </div>
         </Card>
       </section>
@@ -742,7 +838,7 @@ export function NewOrderPage() {
               value={selectedCategoryId}
             >
               <option value="">Todas</option>
-              {categories.map((category) => (
+              {sortedCategories.map((category) => (
                 <option key={category.idCategoria} value={category.idCategoria}>
                   {category.nombreCategoria}
                 </option>
@@ -899,7 +995,7 @@ export function NewOrderPage() {
       </Card>
 
       <section className="order-form-grid">
-        {tipoPedido === "delivery" ? (
+        {effectiveOrderType === "delivery" ? (
           <Card>
             <h2>Direccion de entrega</h2>
             <div className="form-grid form-grid--two">
@@ -959,7 +1055,7 @@ export function NewOrderPage() {
               <span>Total productos</span>
               <strong>{totalProducts}</strong>
             </div>
-            {tipoPedido === "delivery" ? (
+            {effectiveOrderType === "delivery" ? (
               <div>
                 <span>Cobro delivery</span>
                 <strong>{formatCurrency(deliveryChargeAmount)}</strong>

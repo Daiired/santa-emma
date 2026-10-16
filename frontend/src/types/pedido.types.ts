@@ -119,7 +119,8 @@ export type CreateOrderPaymentPayload = {
 };
 
 export type CreateOrderPayload = {
-  idCliente: number;
+  idCliente?: number;
+  clienteGenerico?: boolean;
   fechaPedido?: string;
   fechaEntrega: string;
   tipoPedido: OrderType;
@@ -136,8 +137,9 @@ export type CreateOrderPayload = {
 };
 
 export type UpdateOrderPayload = {
-  idCliente: number;
-  cliente: {
+  idCliente?: number;
+  clienteGenerico?: boolean;
+  cliente?: {
     nombreCliente: string;
     telefono: string;
     observacion: string;

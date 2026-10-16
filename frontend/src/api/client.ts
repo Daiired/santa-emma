@@ -54,10 +54,19 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     const errorData = data as ApiErrorResponse | null;
-    const message =
+    const baseMessage =
       errorData?.message ??
       errorData?.error ??
       "No se pudo completar la solicitud";
+    const validationDetails = errorData?.issues
+      ? [
+          ...(errorData.issues.formErrors ?? []),
+          ...Object.entries(errorData.issues.fieldErrors ?? {}).flatMap(
+            ([field, messages]) => (messages ?? []).map((detail) => `${field}: ${detail}`)
+          )
+        ].join("; ")
+      : "";
+    const message = validationDetails ? `${baseMessage}: ${validationDetails}` : baseMessage;
 
     if (response.status === 401) {
       clearStoredToken();

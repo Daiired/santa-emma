@@ -6,6 +6,10 @@ function toNumber(value: unknown) {
   return Number(value);
 }
 
+function isCancelledOrder(status: string) {
+  return status.trim().toLocaleLowerCase("es-CL") === "cancelado";
+}
+
 function mapOrderSummary<T extends {
   idPedido: number;
   fechaEntrega: Date;
@@ -61,6 +65,9 @@ export async function buildDashboardSummary(date: string | Date) {
       fechaEntrega: "asc"
     }
   });
+  const pedidosDelDiaActivos = pedidosDelDia.filter(
+    (pedido) => !isCancelledOrder(pedido.estadoPedido)
+  );
 
   const pedidosProximos = await prisma.pedido.findMany({
     where: {
@@ -77,9 +84,11 @@ export async function buildDashboardSummary(date: string | Date) {
     },
     orderBy: {
       fechaEntrega: "asc"
-    },
-    take: 8
+    }
   });
+  const pedidosProximosActivos = pedidosProximos.filter(
+    (pedido) => !isCancelledOrder(pedido.estadoPedido)
+  );
 
   const pedidosConPagoPendiente = await prisma.pedido.findMany({
     where: {
@@ -94,8 +103,11 @@ export async function buildDashboardSummary(date: string | Date) {
       fechaEntrega: "asc"
     }
   });
+  const pedidosConPagoPendienteActivos = pedidosConPagoPendiente.filter(
+    (pedido) => !isCancelledOrder(pedido.estadoPedido)
+  );
 
-  const pagosPendientes = pedidosConPagoPendiente.filter(
+  const pagosPendientes = pedidosConPagoPendienteActivos.filter(
     (pedido) => toNumber(pedido.montoPagado) < toNumber(pedido.subtotal)
   );
 
@@ -163,11 +175,11 @@ export async function buildDashboardSummary(date: string | Date) {
     take: 8
   });
 
-  const totalVentas = pedidosDelDia.reduce(
+  const totalVentas = pedidosDelDiaActivos.reduce(
     (total: number, pedido) => total + toNumber(pedido.subtotal),
     0
   );
-  const totalPagado = pedidosDelDia.reduce(
+  const totalPagado = pedidosDelDiaActivos.reduce(
     (total: number, pedido) => total + toNumber(pedido.montoPagado),
     0
   );
@@ -175,16 +187,16 @@ export async function buildDashboardSummary(date: string | Date) {
 
   return {
     date: dateKey,
-    ordersToday: pedidosDelDia.length,
-    upcomingOrders: pedidosProximos.length,
+    ordersToday: pedidosDelDiaActivos.length,
+    upcomingOrders: pedidosProximosActivos.length,
     pendingPayments: pagosPendientes.length,
     activeAlerts: alertasActivas.length,
     lowStockVariants: stockBajo.length,
     totalSales: totalVentas,
     totalPaid: totalPagado,
     totalPending: totalPendiente,
-    nextOrders: pedidosProximos.map(mapOrderSummary),
-    todayOrders: pedidosDelDia.map(mapOrderSummary),
+    nextOrders: pedidosProximosActivos.slice(0, 8).map(mapOrderSummary),
+    todayOrders: pedidosDelDiaActivos.map(mapOrderSummary),
     pendingPaymentOrders: pagosPendientes.slice(0, 8).map(mapOrderSummary),
     lowStock: stockBajo.slice(0, 8),
     alerts: alertasActivas,

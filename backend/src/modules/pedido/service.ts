@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import type { Request } from "express";
 import type { z } from "zod";
 
@@ -43,6 +43,64 @@ function normalizarTexto(valor = "") {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .trim();
+}
+
+async function obtenerIdClienteGenerico(): Promise<number> {
+  const buscarOCrear = () => prisma.$transaction(async (tx) => {
+    const clienteExistente = await tx.cliente.findFirst({
+      where: {
+        nombreCliente: {
+          equals: "Cliente Genérico",
+          mode: "insensitive"
+        }
+      },
+      orderBy: {
+        idCliente: "asc"
+      }
+    });
+
+    if (clienteExistente) {
+      return clienteExistente.idCliente;
+    }
+
+    const cliente = await tx.cliente.create({
+      data: {
+        nombreCliente: "Cliente Genérico",
+        telefono: "",
+        observacion: "Pedido registrado sin datos de cliente"
+      }
+    });
+
+    return cliente.idCliente;
+  }, {
+    isolationLevel: Prisma.TransactionIsolationLevel.Serializable
+  });
+
+  try {
+    return await buscarOCrear();
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2034") {
+      throw error;
+    }
+
+    const clienteCreadoEnParalelo = await prisma.cliente.findFirst({
+      where: {
+        nombreCliente: {
+          equals: "Cliente Genérico",
+          mode: "insensitive"
+        }
+      },
+      orderBy: {
+        idCliente: "asc"
+      }
+    });
+
+    if (!clienteCreadoEnParalelo) {
+      throw error;
+    }
+
+    return clienteCreadoEnParalelo.idCliente;
+  }
 }
 
 function esEmpanadaFrita(variante: {
@@ -247,9 +305,17 @@ export async function crearPedidoService(
     throw new AppError("Los pedidos delivery necesitan direccion de entrega", 400);
   }
 
+  const idCliente = payload.clienteGenerico
+    ? await obtenerIdClienteGenerico()
+    : payload.idCliente;
+
+  if (!idCliente) {
+    throw new AppError("Debes indicar un cliente para el pedido", 400);
+  }
+
   const cliente = await prisma.cliente.findUnique({
     where: {
-      idCliente: payload.idCliente
+      idCliente
     }
   });
 
@@ -334,7 +400,7 @@ export async function crearPedidoService(
   const pedido = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const pedidoCreado = await tx.pedido.create({
       data: {
-        idCliente: payload.idCliente,
+        idCliente,
         idUsuario,
         fechaPedido,
         fechaEntrega: chileLocalDateTimeToUtc(payload.fechaEntrega),
@@ -426,12 +492,14 @@ export async function actualizarPedidoService(
     throw new AppError("Los pedidos delivery necesitan direccion de entrega", 400);
   }
 
-  const idCliente = payload.idCliente ?? pedidoActual.idCliente;
+  const idCliente = payload.clienteGenerico
+    ? await obtenerIdClienteGenerico()
+    : payload.idCliente ?? pedidoActual.idCliente;
 
-  if (payload.idCliente) {
+  if (payload.idCliente || payload.clienteGenerico) {
     const cliente = await prisma.cliente.findUnique({
       where: {
-        idCliente: payload.idCliente
+        idCliente
       }
     });
 
@@ -550,7 +618,7 @@ export async function actualizarPedidoService(
   }
 
   const pedido = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-    if (payload.cliente) {
+    if (payload.cliente && !payload.clienteGenerico) {
       await tx.cliente.update({
         where: {
           idCliente
