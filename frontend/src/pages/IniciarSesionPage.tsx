@@ -60,8 +60,10 @@ export function LoginPage() {
     <main className="login-page">
       <section className="login-card" aria-labelledby="login-title">
         <div className="login-card__brand">
-          <span>Masas y Empanadas</span>
-          <strong>Santa Emma</strong>
+          <img
+            alt="Masas y Empanadas Santa Emma"
+            src="/logo-santa-emma-limpio.png"
+          />
         </div>
 
         <div>
